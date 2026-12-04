@@ -6,8 +6,8 @@ form-in-the-viewer will offer gates against them, and anything reading the
 one is not.
 
 WHERE THEY CAME FROM. Not invented. `fraunkenstein_universal.py` already has
-these boundaries and has had them for a long time - they are the eight places
-it calls `_done(path, what)`, the function that decides whether a stage can be
+these boundaries and has had them for a long time - they are the places it
+calls `_done(path, what)`, the function that decides whether a stage can be
 skipped because its artifact is already on disk. That function is the resume
 mechanism, which means the pipeline ALREADY agrees these are the points where
 work can be considered finished. Naming them here doesn't impose a structure,
@@ -192,6 +192,12 @@ def plan(experts: List[str],
 ARTIFACTS: Dict[str, str] = {
     STITCH: "moe_untrained",
     ROUTER: "moe_trained",
+    # A FILE, not a directory - the one stage whose artifact is a single
+    # document. `{size}` is a RUN-level fact the manifest already carries, so
+    # a consumer expands it from the manifest's `size`, not from an expert
+    # name. The name itself is mirrored in moe.export.gguf_path_for and the
+    # two are pinned together by test_stage_vocabulary.
+    EXPORT_GGUF: "msmoe-{size}-f16.gguf",
 }
 FINETUNE_ARTIFACT = "specialist_{expert}"
 
@@ -297,7 +303,8 @@ def describe() -> List[Dict[str, Any]]:
 
         id         the stage id, or a {parameter} template for repeated ones
         label      the sentence a human reads
-        artifact   the directory it leaves in the run root, or None
+        artifact   the path it leaves in the run root - a directory, or a
+                   {size} template for the GGUF file - or None
         optional   whether a build can legitimately skip it
         parameter  the name substituted into id/label/artifact, or None
 
@@ -318,5 +325,10 @@ def describe() -> List[Dict[str, Any]]:
         _row(GATE_EXPERTS, optional=True),
         _row(STITCH),
         _row(ROUTER),
-        _row(EXPORT_GGUF),
+        # parameter="size" is a different animal from the finetune row's
+        # "expert": it substitutes the RUN's model size into the artifact
+        # only. Consumers that expand templated rows over expert names must
+        # expand only ids that actually carry the brace - see expand() in
+        # test_stage_vocabulary.
+        _row(EXPORT_GGUF, parameter="size"),
     ]

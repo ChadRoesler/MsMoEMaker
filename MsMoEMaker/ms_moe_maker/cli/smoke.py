@@ -59,7 +59,17 @@ def _cmd_smoke(args):
             print((r.stdout or "").strip())
             if r.stderr:
                 print((r.stderr or "").strip(), file=sys.stderr)
-            return 0 if r.returncode == 0 else 2
+            if r.returncode != 0:
+                return 2
+            # SAME PROOF MARKER AS THE BUILD'S CUSTOM SMOKE. The proof belongs
+            # to the bytes it was run against: a smoke passed via smoke.script
+            # must be visible to export_is_done() exactly like the built-in
+            # proof, or every resume re-runs it forever. Same content as
+            # export._run_custom_smoke writes.
+            with open(gguf_path + ".smokepass.txt", "w",
+                      encoding="utf-8") as fh:
+                fh.write(f"custom script {script}\n")
+            return 0
 
         ok = smoke_gguf(
             gguf_path,

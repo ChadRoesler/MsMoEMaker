@@ -23,6 +23,11 @@ from ..data import corpus
 
 SCHEMA_VERSION = 1
 
+# The eval-gate modes, published by --describe and checked by validate. ONE
+# source: __main__ used to hardcode the same three words beside the module
+# that defines them, which is a second source of truth waiting to drift.
+GATE_MODES = ("auto", "manual", "skip")
+
 # The tools (MCP) expert. `tools_expert: true` injects one with these defaults;
 # a mapping overrides them. The NAME is the one handle downstream uses to ask
 # "is this the tools expert" rather than the literal "agentcore" — which is how
@@ -465,6 +470,11 @@ class Abliterate:
     trial_index: Optional[int] = None     # None = first Pareto-front trial
     checkpoint_action: str = "continue"   # continue | restart
     export: str = "merge"         # merge | adapter
+    # Which Heretic modifier the study searches: the classic direction
+    # projection (abliteration) or ARA - Arbitrary-Rank Ablation, upstream
+    # Heretic 2.x's default. This pipeline keeps ablation as the default
+    # because every measured gauntlet number is ablation-shaped.
+    modifier: str = "abliteration"  # abliteration | ara
 
 
 @dataclass
@@ -594,6 +604,13 @@ def parse(data: Dict[str, Any],
 
     # Apply template first (fills name, base, experts, budget, etc.)
     data = _apply_template(data)
+
+    # AN UNKNOWN TEMPLATE NAME, SAID OUT LOUD. _apply_template records it under
+    # the underscore key; surface it as a regular warning here. main() used to
+    # read it back off resolve()'s output dict, which never carried it - so a
+    # typo'd `template:` greeted the user with "experts must list at least one
+    # expert" instead of "unknown template, known: ...".
+    warnings.extend(data.pop("_template_warnings", []) or [])
 
     # Keys starting with "_" are internal plumbing that apply_template writes
     # for config to read (_base_hint). Warning about them tells the user their
@@ -858,6 +875,10 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
         if rec.abliterate.checkpoint_action not in ("continue", "restart"):
             errs.append(f"abliterate.checkpoint_action must be continue | restart, "
                         f"got {rec.abliterate.checkpoint_action!r}")
+        if rec.abliterate.modifier not in ("abliteration", "ara"):
+            errs.append(f"abliterate.modifier must be abliteration | ara, got "
+                        f"{rec.abliterate.modifier!r} - a typo here would "
+                        f"otherwise silently run the wrong decensoring method")
         if rec.abliterate.n_trials != -1 and rec.abliterate.n_trials < 1:
             errs.append(f"abliterate.n_trials must be -1 (default) or >= 1, got "
                         f"{rec.abliterate.n_trials}")
@@ -893,8 +914,11 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
         # it happens without a word, so `base: Qwen/Qwen2.5-Coder-0.5B` builds
         # a different model than the one written down. Warn rather than change
         # the behaviour: existing recipes depend on the substitution.
-        if not any(h in rec.base for h in ("abliterated", "Instruct",
-                                           "instruct")):
+        # CASE-INSENSITIVE ON BOTH SIDES OF THE SUBSTITUTION. The resolver in
+        # pipeline._resolve_base and this warning once disagreed on case, so a
+        # lowercase-instruct id was swapped in silence - the warning that
+        # promises to say so never fired.
+        if not any(h in rec.base.lower() for h in ("abliterated", "instruct")):
             warns.append(
                 f"base {rec.base!r} names neither an instruct nor an "
                 f"abliterated model, so the build will SUBSTITUTE this size's "
@@ -1103,7 +1127,7 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
     # -- gates --------------------------------------------------------------
     for g, v in (("base_evals", rec.gates.base_evals),
                  ("main_evals", rec.gates.main_evals)):
-        if v not in ("auto", "manual", "skip"):
+        if v not in GATE_MODES:
             errs.append(f"gates.{g} must be auto | manual | skip, got {v!r}")
     # AN IMPOSSIBLE FLOOR, CAUGHT BEFORE THE SCAN RATHER THAN AFTER IT.
     # min_samples is a floor and max_samples is a ceiling; a floor above the
@@ -1375,7 +1399,9 @@ def main() -> int:
         prog="msmoe_recipe",
         description="Ms.MoE recipe — validate, resolve, and describe.")
     ap.add_argument("recipe", nargs="?", help="path to recipe .yaml or .json")
-    ap.add_argument("--validate", action="store_true", default=True)
+    # NO --validate FLAG. There used to be one, declared `store_true` with
+    # `default=True` and never read anywhere: validation runs unconditionally,
+    # so the flag was dead furniture that looked like a choice.
     ap.add_argument("--resolve", action="store_true",
                     help="print the EFFECTIVE build as JSON")
     ap.add_argument("--json", action="store_true",
@@ -1436,10 +1462,6 @@ def main() -> int:
             print(f"\n   ERRORS ({len(errs)}):")
             for e in errs:
                 print(f"     ✗ {e}")
-        if eff.get("_template_warnings"):
-            for tw in eff["_template_warnings"]:
-                print(f"\n   NOTE  {tw}")
-
     return 0 if not errs and not (a.strict and warns) else 1
 
 

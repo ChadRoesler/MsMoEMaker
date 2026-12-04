@@ -177,3 +177,136 @@ def test_the_stage_payload_round_trips_without_external_sources(tmp_path):
     assert settings.n_trials == 5
     assert settings.good_prompts.dataset == "mlabonne/harmless_alpaca"
     assert settings.bad_prompts.dataset == "mlabonne/harmful_behaviors"
+
+
+# ── ports from upstream v2 ───────────────────────────────────────────────────
+
+def test_chain_of_thought_blocks_are_initializer_finalizer_pairs():
+    """Ported from upstream v2: (initializer, finalizer) pairs, not the old
+    (initializer, closed block) spelling - most thinking models pre-fill only
+    the opener, and the response continues INSIDE the block."""
+    settings = Settings.from_payload({"model": "x", "save_directory": "y"})
+    assert ("<think>", "</think>") in settings.chain_of_thought_blocks
+    for initializer, finalizer in settings.chain_of_thought_blocks:
+        assert initializer != finalizer, (
+            f"{initializer!r}/{finalizer!r} looks like a closed block, "
+            f"not a pair")
+
+
+def test_check_model_resident_refuses_offloaded_weights():
+    """Offloaded weights only exist during forward passes; ablating a
+    partly-disk model silently modifies the wrong thing. Fail fast."""
+    from ms_moe_maker.abliterate.heretic import model as m
+
+    class Offloaded:
+        def named_parameters(self):
+            yield "model.layers.0.weight", types.SimpleNamespace(is_meta=True)
+            yield "model.layers.1.weight", types.SimpleNamespace(is_meta=False)
+
+    with pytest.raises(Exception, match="offloaded"):
+        m.check_model_resident(Offloaded())
+
+    class Resident:
+        def named_parameters(self):
+            yield "model.layers.0.weight", types.SimpleNamespace(is_meta=False)
+
+    m.check_model_resident(Resident())  # no raise
+
+
+def test_zero_lora_weights_zeros_the_adapters_and_nothing_else():
+    """PEFT seeds lora_A from the global RNG; a saved adapter would differ
+    run to run. Zero both adapter matrices, leave the rest alone."""
+    import torch
+
+    from ms_moe_maker.abliterate.heretic import model as m
+
+    class FakeModule:
+        def __init__(self):
+            self.weight = torch.ones(2, 2)
+
+    class FakeModel:
+        def named_modules(self):
+            yield "model.lora_A.default", FakeModule()
+            yield "model.lora_B.default", FakeModule()
+            yield "model.mlp.gate", FakeModule()
+
+    obj = m.Model.__new__(m.Model)
+    obj.model = FakeModel()
+    obj._zero_lora_weights()
+    for name, module in obj.model.named_modules():
+        if "lora_" in name:
+            assert module.weight.abs().sum() == 0, f"{name} not zeroed"
+        else:
+            assert module.weight.abs().sum() == 4, f"{name} was touched"
+
+
+def test_system_role_probe_asks_the_template():
+    """Some templates (Gemma 2) drop the system role outright; folding must
+    only happen for those, never for templates that honour it."""
+    from ms_moe_maker.abliterate.heretic import model as m
+
+    class Keeps:
+        def apply_chat_template(self, msgs, **kw):
+            return "".join(str(x) for x in msgs)
+
+    class Drops:
+        def apply_chat_template(self, msgs, **kw):
+            return str([x for x in msgs if x["role"] != "system"])
+
+    assert m.chat_template_supports_system_role(Keeps()) is True
+    assert m.chat_template_supports_system_role(Drops()) is False
+
+
+# ── the modifier layer (jammed in from upstream v2) ─────────────────────────
+
+def test_the_default_modifier_is_abliteration_not_ara():
+    """Upstream 2.x defaults to ARA; this pipeline deliberately does not -
+    the recipe surface and every measured number are ablation-shaped."""
+    settings = Settings.from_payload({"model": "x", "save_directory": "y"})
+    assert len(settings.modifiers) == 1
+    assert settings.modifiers[0].plugin == (
+        "ms_moe_maker.abliterate.heretic.modifiers.abliteration.Abliteration")
+
+
+def test_a_payload_can_select_ara():
+    settings = Settings.from_payload({
+        "model": "x",
+        "save_directory": "y",
+        "modifiers": [
+            {"plugin": "ms_moe_maker.abliterate.heretic.modifiers.ara.ARA"}],
+    })
+    assert settings.modifiers[0].plugin.endswith(".ara.ARA")
+
+
+def test_modifier_parameters_round_trip():
+    from ms_moe_maker.abliterate.heretic.modifiers.abliteration import (
+        Abliteration, Parameters as AblParameters, WeightDistribution)
+    from ms_moe_maker.abliterate.heretic.modifiers.ara import (
+        ARA, Parameters as AraParameters)
+
+    p = AraParameters(start_layer_index=1, end_layer_index=4,
+                      preserve_good_behavior_weight=0.5,
+                      steer_bad_behavior_weight=0.01,
+                      overcorrect_relative_weight=0.3, neighbor_count=5)
+    assert AraParameters.from_dict(p.to_dict()) == p
+
+    ap = AblParameters(direction_index=2.5, weight_distributions={
+        "mlp.down_proj": WeightDistribution(
+            max_weight=1.0, max_weight_position=3.0,
+            min_weight=0.2, min_weight_distance=2.0)})
+    assert AblParameters.from_dict(ap.to_dict()) == ap
+
+
+def test_the_trial_loop_drives_the_modifier_interface():
+    """The orchestrator must go through suggest/reset/modify - a direct
+    model.abliterate call anywhere means the modifier choice is dead for
+    one path."""
+    import inspect
+
+    from ms_moe_maker.abliterate.heretic import abliterate as a
+
+    src = inspect.getsource(a.run_abliteration)
+    assert "modifier.suggest_parameters" in src
+    assert "modifier.reset_model" in src
+    assert "modifier.modify_model" in src
+    assert "model.abliterate(" not in src

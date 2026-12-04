@@ -26,10 +26,16 @@ EXPERTS = ["python", "powershell", "bestiary"]
 
 
 def expand(rows, experts):
-    """describe()'s ids with the templated row expanded, in order."""
+    """describe()'s ids with the templated rows expanded, in order.
+
+    Only ids that actually CARRY the brace expand over the expert list: the
+    export.gguf row is templated too (its {size} lives in the artifact), but
+    its id is the literal stage name, so expanding it per expert would publish
+    'export.gguf' once per expert.
+    """
     out = []
     for row in rows:
-        if row["parameter"]:
+        if row["parameter"] and "{" + row["parameter"] + "}" in row["id"]:
             out.extend(row["id"].format(**{row["parameter"]: e})
                        for e in experts)
         else:
@@ -145,6 +151,21 @@ class TestNothingIsLeftBehind:
                 f"{published.get(stage_id)!r}. A reader confirming a manifest "
                 f"against the disk would look in the wrong place.")
 
+    def test_the_gguf_artifact_is_what_the_exporter_writes(self):
+        """The vocabulary names the GGUF; the exporter writes it. Two places
+        must agree on the name or a reader looks for a file the build never
+        produces - the mirror-and-pin bargain router_doc_need already pays."""
+        import os
+        import types
+
+        from ms_moe_maker.moe import export as ex
+
+        cfg = types.SimpleNamespace(output_root="x", size="0.5B")
+        want = st.artifact_for(st.EXPORT_GGUF).format(size=cfg.size)
+        assert want == os.path.basename(ex.gguf_path_for(cfg)), (
+            f"stages says the GGUF is {want!r}, the exporter writes "
+            f"{os.path.basename(ex.gguf_path_for(cfg))!r}")
+
     def test_stages_with_no_artifact_say_so_rather_than_being_absent(self):
         """None is an answer. Omitting the key would make it a guess."""
         rows = {row["id"]: row for row in st.describe()}
@@ -175,30 +196,46 @@ class TestTheRowShape:
                 f"{row.get('id')!r} publishes {sorted(set(row))}, not "
                 f"{sorted(self.KEYS)}.")
 
-    def test_exactly_one_row_is_templated(self):
-        parametrised = [r for r in st.describe() if r["parameter"]]
-        assert [r["id"] for r in parametrised] == ["finetune.{expert}"]
+    def test_exactly_the_repeated_and_sized_rows_are_templated(self):
+        parametrised = [r["id"] for r in st.describe() if r["parameter"]]
+        assert parametrised == ["finetune.{expert}", "export.gguf"], (
+            "a templated row a consumer does not expect is a contract change "
+            "that happens silently")
 
-    def test_the_template_is_expandable_everywhere_it_appears(self):
-        """id, label and artifact must all take the same substitution.
-
-        Publishing a template a consumer cannot expand is worse than publishing
-        nothing: it looks usable.
-        """
-        row, = [r for r in st.describe() if r["parameter"]]
-        arg = {row["parameter"]: "python"}
-        assert row["id"].format(**arg) == st.finetune_id("python")
-        assert row["label"].format(**arg) == st.finetune_label("python")
-        assert row["artifact"].format(**arg) == st.artifact_for(
+    def test_templates_expand_everywhere_they_appear(self):
+        """A template a consumer cannot expand is worse than publishing
+        nothing: it looks usable."""
+        rows = {r["id"]: r for r in st.describe() if r["parameter"]}
+        # finetune.{expert}: id, label and artifact all take the expert name.
+        fin = rows["finetune.{expert}"]
+        arg = {fin["parameter"]: "python"}
+        assert fin["id"].format(**arg) == st.finetune_id("python")
+        assert fin["label"].format(**arg) == st.finetune_label("python")
+        assert fin["artifact"].format(**arg) == st.artifact_for(
             st.finetune_id("python")), (
             "the published artifact template does not expand to the directory "
             "the run actually writes for that expert.")
+        # export.gguf: {size} lives in the artifact alone - the size is a RUN
+        # fact, not an expert name - and the id/label are literal.
+        exp = rows["export.gguf"]
+        assert exp["id"] == st.EXPORT_GGUF
+        arg = {exp["parameter"]: "0.5B"}
+        assert exp["artifact"].format(**arg) == "msmoe-0.5B-f16.gguf"
 
     def test_the_parameter_names_the_brace_it_substitutes(self):
-        """`parameter: "expert"` and `{expert}` are one fact, published twice."""
-        row, = [r for r in st.describe() if r["parameter"]]
-        assert "{" + row["parameter"] + "}" in row["id"]
-        assert "{" + row["parameter"] + "}" in row["artifact"]
+        """`parameter` and its brace are one fact, published twice. Not every
+        field carries the brace - export.gguf's {size} lives in the artifact
+        alone - but wherever a brace appears, the published parameter must be
+        the name inside it."""
+        for row in st.describe():
+            if not row["parameter"]:
+                continue
+            brace = "{" + row["parameter"] + "}"
+            carries = [f for f in ("id", "label", "artifact")
+                       if brace in (row[f] or "")]
+            assert carries, (
+                f"{row['id']}: publishes parameter {row['parameter']!r}, "
+                f"which appears in none of its fields")
 
     def test_untemplated_rows_hold_no_braces_to_expand(self):
         for row in st.describe():

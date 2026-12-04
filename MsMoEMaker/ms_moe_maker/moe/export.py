@@ -63,11 +63,23 @@ def resolve_llama_binary(llama_cpp_dir: str, name: str) -> str:
     first because that is where `cmake --build build` puts things and almost
     nobody installs llama.cpp system-wide.
     """
-    for cand in (os.path.join(llama_cpp_dir, "build", "bin", name),
-                 os.path.join(llama_cpp_dir, "bin", name),
-                 os.path.join(llama_cpp_dir, name)):
-        if llama_cpp_dir and os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
+    # WINDOWS GETS TWO EXTRA CHANCES. CMake's multi-config generators put
+    # binaries under build/bin/Release, and executables carry a .exe suffix -
+    # both invisible to the plain loop below, which is why `ms-moe-maker
+    # smoke` could not find a llama.cpp that was right there. The extra
+    # candidates are harmless stats on POSIX.
+    names = [name]
+    if os.name == "nt":
+        names.append(name + ".exe")
+    for cand_dir in (os.path.join(llama_cpp_dir, "build", "bin", "Release"),
+                     os.path.join(llama_cpp_dir, "build", "bin"),
+                     os.path.join(llama_cpp_dir, "bin"),
+                     llama_cpp_dir):
+        for candidate_name in names:
+            cand = os.path.join(cand_dir, candidate_name)
+            if (llama_cpp_dir and os.path.isfile(cand)
+                    and os.access(cand, os.X_OK)):
+                return cand
     return shutil.which(name) or ""
 
 

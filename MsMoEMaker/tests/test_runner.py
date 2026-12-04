@@ -125,6 +125,30 @@ def test_a_clean_run_exits_zero_and_writes_a_manifest(lab):
     assert written.finished is not None
 
 
+def test_a_quiet_child_is_killed_not_waited_forever(tmp_path):
+    """The wrapper used to hang forever beside a child that stopped writing,
+    while the manifest's stale() heartbeat - which exists to spot exactly
+    that - was a fact the runner could not act on. With a timeout the runner
+    kills the child and reports honestly."""
+    import time
+
+    script = tmp_path / "hang.py"
+    script.write_text(
+        "import time\nprint('Fine-tuning python...')\ntime.sleep(600)\n",
+        encoding="utf-8")
+    recipe = FakeRecipe(["python", "csharp"])
+    ev = Events(enabled=False)
+    runner = Runner(recipe, script, Translation(), ev, cwd=tmp_path,
+                    dryrun=True, timeout=1)
+    t0 = time.time()
+    code = runner.run()
+    assert time.time() - t0 < 60, "a 600s child was not killed on silence"
+    assert code != 0
+    stage = runner.manifest.stage(st.finetune_id("python"))
+    assert stage.status == mf.FAILED
+    assert "quiet" in (stage.note or "")
+
+
 def test_a_terminal_status_the_builder_earned_is_not_stamped_over(tmp_path):
     """The runner used to stamp `done` over the export stage's real terminal
     status on success - so Theatre painted "Export GGUF: done" when no GGUF

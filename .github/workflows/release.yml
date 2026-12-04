@@ -15,10 +15,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     name: "Test py${{ matrix.python-version }}"
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
       - name: Checkout
@@ -38,12 +40,18 @@ jobs:
           SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.0"
 
       - name: Run tests
-        run: python -m pytest tests/ -v
+        # Coverage is MEASURED, not gated - no fail-under yet. The first
+        # report is the baseline; a floor only becomes honest once the GPU
+        # tier exists, because the heavy stages are structurally untested
+        # today and a threshold over that would flatter us.
+        run: python -m pytest tests/ -v --cov=ms_moe_maker --cov-report=term-missing
         working-directory: MsMoEMaker
 
   docs-check:
     runs-on: ubuntu-latest
     name: "Docs lint + local links"
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,7 +61,11 @@ jobs:
         with:
           globs: |
             README.md
+            SECURITY.md
+            CONTRIBUTING.md
+            NOTICE.md
             MsMoEMaker/**/*.md
+            wiki/*.md
 
       - name: Check local markdown links
         run: |
@@ -61,7 +73,9 @@ jobs:
           import re
           from pathlib import Path
 
-          roots = [Path('README.md'), *Path('MsMoEMaker').rglob('*.md')]
+          roots = [Path('README.md'), Path('SECURITY.md'), Path('CONTRIBUTING.md'),
+                   Path('NOTICE.md'), *Path('MsMoEMaker').rglob('*.md'),
+                   *Path('wiki').glob('*.md')]
           link = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
           bad = []
 
@@ -93,6 +107,112 @@ jobs:
           print('Local markdown links: OK')
           PY
 
+  # ── The linter, kept narrow on purpose ──────────────────────────────────
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    name: "Ruff (runtime-error rules only)"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package + dev extras
+        run: pip install -e ".[dev]"
+        working-directory: MsMoEMaker
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.0"
+
+      - name: Ruff
+        # The selection in pyproject is deliberately the bug-certain set
+        # (undefined names, broken __all__ exports, redefinitions - the
+        # class that killed the first Spark run). Widening it is a decision
+        # made with a local run, not a CI surprise.
+        run: ruff check ms_moe_maker tests tools
+        working-directory: MsMoEMaker
+
+  # ── Every shipped recipe validates, not just the example ─────────────────
+  recipes-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    name: "Every shipped recipe validates"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the bare package
+        run: pip install .
+        working-directory: MsMoEMaker
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.0"
+
+      - name: Validate every shipped recipe
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+
+          recipes = sorted(pathlib.Path(".").glob("recipe*.yaml"))
+          assert recipes, "no recipe files found"
+          for path in recipes:
+              out = subprocess.run(
+                  ["ms-moe-maker", "validate", str(path), "--json"],
+                  capture_output=True, text=True)
+              # A refusal (exit 1) is a legitimate answer, not a CI failure -
+              # it means the recipe asks for something this box cannot honour.
+              # Only a crash, or a stream that never terminates, is a failure.
+              assert out.returncode in (0, 1), (
+                  f"{path.name} crashed: exit {out.returncode}\n"
+                  f"{out.stderr[-2000:]}")
+              events = [json.loads(l) for l in out.stdout.splitlines() if l.strip()]
+              kinds = [e["event"] for e in events]
+              assert kinds and kinds[-1] == "done", (
+                  f"{path.name}: no terminal event in the --json stream: {kinds}")
+              print(f"validate OK - {path.name} ({len(kinds)} events)")
+          PY
+        working-directory: MsMoEMaker
+
+  # ── The dev box is Windows; CI should at least visit it ──────────────────
+  test-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    name: "Test on Windows (py3.11)"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package + dev extras
+        run: pip install -e ".[dev]"
+        working-directory: MsMoEMaker
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.0"
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+        working-directory: MsMoEMaker
+
 # ── Build + GitHub Release (tags only) ────────────────────────────────────
   # ── Install shapes ──────────────────────────────────────────────────────
   #
@@ -119,6 +239,8 @@ jobs:
   install-shapes:
     runs-on: ubuntu-latest
     name: "Install ${{ matrix.shape.label }}"
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -390,7 +512,7 @@ jobs:
           PY
 
   build-and-release:
-    needs: [test, docs-check, install-shapes]
+    needs: [test, test-windows, docs-check, lint, recipes-check, install-shapes]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 

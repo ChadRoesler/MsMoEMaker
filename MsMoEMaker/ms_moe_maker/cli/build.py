@@ -1,10 +1,56 @@
 """`ms-moe-maker build` - the full pipeline entry: plan, dryrun, or run."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ..run.events import Events
 from ._common import _load_recipe
+
+
+def _apply_cli_overrides(rec, args, say) -> None:
+    """Fold --target-steps / --load-in-4bit / --env-wins into the recipe.
+
+    THE LADDER, STATED ONCE: CLI flag > recipe > env. A recipe is a document
+    you hand to someone else, so it wins over whatever happens to be exported
+    on this box - the same-recipe-different-machine bug the defaults layer
+    exists to kill. A CLI flag is a person at the keyboard making a
+    deliberate choice for THIS run, so it wins over both. --env-wins is the
+    deliberate opt-in that flips the bottom two back to the legacy
+    env-beats-recipe behaviour for the MSMOE_* override family.
+
+    Mutating the recipe (rather than teaching build_config about flags) means
+    every resolver downstream - build_config, translate, the Runner's
+    fingerprint - sees the same answer, and --plan prints what the build will
+    actually do.
+    """
+    if getattr(args, "env_wins", False):
+        steps = os.environ.get("MSMOE_TARGET_STEPS", "").strip()
+        if steps:
+            rec.budget.target_steps = int(steps)
+            say(f"[env-wins] budget.target_steps -> {rec.budget.target_steps}")
+        four = os.environ.get("MSMOE_LOAD_IN_4BIT", "").strip().lower()
+        if four in ("1", "true", "yes"):
+            rec.runtime.load_in_4bit = True
+            say("[env-wins] runtime.load_in_4bit -> True")
+        elif four in ("0", "false", "no"):
+            rec.runtime.load_in_4bit = False
+            say("[env-wins] runtime.load_in_4bit -> False")
+    steps = getattr(args, "target_steps", None)
+    if steps:
+        if steps < 1:
+            # SAID, NEVER SILENT: build.py does not gate on validation
+            # errors, so a nonsense override must be named here rather than
+            # discovered as a crash hours in.
+            say(f"[cli] ignoring --target-steps {steps}: must be >= 1 - "
+                f"the recipe's value stands")
+        else:
+            rec.budget.target_steps = int(steps)
+            say(f"[cli] budget.target_steps -> {rec.budget.target_steps}")
+    four = getattr(args, "load_in_4bit", None)
+    if four is not None:
+        rec.runtime.load_in_4bit = bool(four)
+        say(f"[cli] runtime.load_in_4bit -> {bool(four)}")
 
 
 # ── the resume refusal, as data ─────────────────────────────────────────────
@@ -48,19 +94,35 @@ def _cmd_build(args):
       * the run manifest, which Theatre treats as authoritative when present
       * levers.Translation, i.e. every refusal the recipe earned
     """
-    rec, errs, warns = _load_recipe(args.recipe, defaults_path=getattr(args, 'defaults', None))
-    if rec is None:
-        return 1
-
     events = Events(enabled=bool(args.json))
 
     # Prose goes to stderr whenever the machine stream owns stdout, so a
     # consumer can parse stdout without a heuristic for "is this line prose".
     say = events.say if args.json else print
 
+    rec, errs, warns = _load_recipe(args.recipe, quiet=bool(args.json),
+                                    defaults_path=getattr(args, 'defaults', None))
+    if rec is None:
+        # REFUSE ON THE SAME CHANNELS AS EVERY OTHER REFUSAL. _load_recipe
+        # rejects an invalid recipe by returning rec=None, and under --json
+        # the old code fell through from there: the error prose printed onto
+        # the EVENT stream and no terminal event ever arrived - a consumer
+        # parsing stdout met plain text where it expected JSON, and could not
+        # tell the run had ended. Emit the errors as events and close the
+        # stream, exactly like the resume-drift refusal below.
+        if events.enabled:
+            for e in (errs or [f"could not parse {args.recipe}"]):
+                events.error(stage="validate", message=e)
+            events.done(ok=False, errors=len(errs or []), warnings=0)
+        return 1
+
     for w in warns:
         say(f"  · {w}")
         events.warning(w)
+
+    # CLI OVERRIDES FIRST, so every resolver below sees the final answer -
+    # including --plan, which must print what the build will actually do.
+    _apply_cli_overrides(rec, args, say)
 
     from ..config.pipeline import build_config
     from ..config.levers import translate
@@ -277,6 +339,7 @@ def _cmd_build(args):
         dryrun=args.dryrun,
         python=args.python,
         only=only,
+        timeout=args.pipeline_timeout or None,
     )
 
     # RESUMING INTO A DIFFERENT BUILD. Stages self-skip on artifacts found on

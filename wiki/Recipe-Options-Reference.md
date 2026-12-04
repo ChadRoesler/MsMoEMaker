@@ -259,8 +259,11 @@ Primary options include:
 
 Purpose:
 
-- advisory stop/continue controls. They warn and auto-skip, never refuse; only
-  `preflight` hard-stops a build.
+- advisory stop/continue controls. `main_evals: manual` is REFUSED at the
+  levers layer - the build runs end to end with no stage boundary a gate
+  could pause at - and the refusal lands in the run manifest so a viewer can
+  paint it. The other gates warn and auto-skip; only `preflight` hard-stops
+  a build.
 
 Guidance:
 

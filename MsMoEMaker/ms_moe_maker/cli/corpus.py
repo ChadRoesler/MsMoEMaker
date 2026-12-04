@@ -63,4 +63,9 @@ def _cmd_corpus(args):
             print(f"      (nothing written - re-run with --prune to produce "
                   f"{path.replace('.jsonl', '.pruned.jsonl')})")
 
-    return 0 if not findings else 0
+    # FINDINGS MUST BE ABLE TO FAIL. This returned 0 either way, so `corpus`
+    # could report single-repo dominance and still greenlight a CI gate - the
+    # "check that reports less than it knows" failure, one verb up from the
+    # health check itself. 2 matches eval's "dead experts found": measured
+    # problems, not a crash; 3 stays reserved for "could not measure".
+    return 0 if not findings else 2

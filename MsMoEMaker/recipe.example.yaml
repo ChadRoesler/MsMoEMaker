@@ -99,9 +99,10 @@ size: auto
 #   trial_index: null          # null = first Pareto-front trial
 #   checkpoint_action: continue   # continue | restart
 #   export: merge              # merge | adapter
+#   modifier: abliteration     # abliteration | ara (upstream Heretic 2.x's default)
 #
 # runtime:
-#   dtype: bfloat16
+#   precision: float16        # float16 is also the only honoured value today
 #   direct_load: true
 #
 # roots:

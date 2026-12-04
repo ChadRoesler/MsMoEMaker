@@ -192,6 +192,12 @@ def load_prompts(
     ]
 
 
+def format_dataset_specification(specification: DatasetSpecification) -> str:
+    """A dataset spec as a printable string. Ported back from upstream v2 for
+    the modifier layer; the vendored core only deals in single specs."""
+    return specification.dataset
+
+
 def batchify(items: list[T], batch_size: int) -> list[list[T]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 

@@ -224,3 +224,54 @@ def test_health_is_pure_stdlib():
                 assert a.name.split(".")[0] in allowed, a.name
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             assert (node.module or "").split(".")[0] in allowed, node.module
+
+
+class TestCorpusVerbExitCodes:
+    """`corpus` must be gateable.
+
+    Its exit code used to be 0 no matter what it found, so CI could not tell
+    a clean corpus from single-repo dominance - a check that reports less
+    than it knows, one verb up from the health check itself.
+    """
+
+    RECIPE = (
+        "schema_version: 1\n"
+        "name: t\n"
+        "experts:\n"
+        "  - name: one\n"
+        "    source: {kind: local, path: ./notes}\n"
+        "  - name: two\n"
+        "    source: {kind: local, path: ./notes}\n"
+    )
+
+    @staticmethod
+    def _clean():
+        """40 repos, 5 docs each, every doc unique: no dominance, no dupes,
+        no shared headers, no line reuse."""
+        return [{"text": f"def f{i}_{j}(): return {i * 1000 + j}\n",
+                 "repo": f"owner/proj{i}"}
+                for i in range(40) for j in range(5)]
+
+    def _write(self, tmp_path, rows, name):
+        p = tmp_path / "msmoe_data" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r) + "\n")
+
+    def _run(self, tmp_path, monkeypatch):
+        from ms_moe_maker.__main__ import main
+        (tmp_path / "recipe.yaml").write_text(self.RECIPE, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        return main(["corpus", "recipe.yaml"])
+
+    def test_findings_exit_2(self, tmp_path, monkeypatch):
+        dominant = _one_repo(80) + _one_repo(20, repo="other/x")
+        self._write(tmp_path, dominant, "one_code.jsonl")
+        self._write(tmp_path, self._clean(), "two_code.jsonl")
+        assert self._run(tmp_path, monkeypatch) == 2
+
+    def test_a_clean_corpus_exits_0(self, tmp_path, monkeypatch):
+        self._write(tmp_path, self._clean(), "one_code.jsonl")
+        self._write(tmp_path, self._clean(), "two_code.jsonl")
+        assert self._run(tmp_path, monkeypatch) == 0

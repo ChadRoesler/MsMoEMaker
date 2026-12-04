@@ -125,3 +125,126 @@ def test_a_missing_module_in_the_child_is_reported_as_an_env_answer(
     r = Runner(FakeRecipe(["python"]), script, Translation(),
                Events(enabled=False), cwd=tmp_path)
     assert r.run() == 1
+
+
+# -- the override ladder ------------------------------------------------------
+
+class TestCliOverrides:
+    """CLI flag > recipe > env, with --env-wins as the deliberate flip of the
+    bottom two. The recipe is a document you hand to someone else, so it must
+    win over what happens to be exported on this box; a flag is a person at
+    the keyboard making a choice for THIS run, so it beats both."""
+
+    @staticmethod
+    def _rec(**extra):
+        from ms_moe_maker.config import recipe as R
+        body = {"schema_version": 1, "name": "t", "size": "0.5B",
+                "budget": {"target_steps": 150},
+                "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                            {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]}
+        body.update(extra)
+        rec, _ = R.parse(body)
+        return rec
+
+    @staticmethod
+    def _args(**kw):
+        import types
+        base = dict(target_steps=0, load_in_4bit=None, env_wins=False)
+        base.update(kw)
+        return types.SimpleNamespace(**base)
+
+    def _apply(self, rec, **kw):
+        from ms_moe_maker.cli.build import _apply_cli_overrides
+        _apply_cli_overrides(rec, self._args(**kw), print)
+
+    def test_a_cli_target_steps_wins_over_the_recipe(self):
+        rec = self._rec()
+        self._apply(rec, target_steps=777)
+        assert rec.budget.target_steps == 777
+
+    def test_the_recipe_wins_by_default_even_with_an_export(self, monkeypatch):
+        monkeypatch.setenv("MSMOE_TARGET_STEPS", "999")
+        rec = self._rec()
+        self._apply(rec)
+        assert rec.budget.target_steps == 150, (
+            "an ambient export silently rebuilt the recipe at different "
+            "settings - the recipe must win unless --env-wins says otherwise")
+
+    def test_env_wins_folds_the_export_into_the_recipe(self, monkeypatch):
+        monkeypatch.setenv("MSMOE_TARGET_STEPS", "999")
+        rec = self._rec()
+        self._apply(rec, env_wins=True)
+        assert rec.budget.target_steps == 999
+
+    def test_a_cli_flag_still_beats_env_wins(self, monkeypatch):
+        monkeypatch.setenv("MSMOE_TARGET_STEPS", "999")
+        rec = self._rec()
+        self._apply(rec, env_wins=True, target_steps=1)
+        assert rec.budget.target_steps == 1
+
+    def test_load_in_4bit_cli_flags_set_the_recipe(self):
+        rec = self._rec()
+        self._apply(rec, load_in_4bit=True)
+        assert rec.runtime.load_in_4bit is True
+        rec2 = self._rec()
+        self._apply(rec2, load_in_4bit=False)
+        assert rec2.runtime.load_in_4bit is False
+
+    def test_a_nonsense_target_steps_is_named_not_applied(self, capsys):
+        rec = self._rec()
+        self._apply(rec, target_steps=-5)
+        assert rec.budget.target_steps == 150
+        assert "must be >= 1" in capsys.readouterr().out
+
+
+def test_a_build_of_a_broken_recipe_closes_the_json_stream(
+        tmp_path, monkeypatch, capsys):
+    """_load_recipe refuses invalid recipes by returning rec=None, but under
+    --json the build printed the error prose onto the EVENT stream and never
+    emitted a terminal event - a consumer parsing stdout met plain text and
+    no `done`. Refusals go through the same channels as every other one."""
+    monkeypatch.chdir(tmp_path)
+    recipe = tmp_path / "broken.yaml"
+    recipe.write_text(
+        "schema_version: 1\nname: t\nsize: 0.5B\n"
+        "moe: {experts_per_tok: 1}\n"
+        "experts:\n"
+        "  - name: a\n    source: {kind: hf, repo: o/d}\n"
+        "  - name: b\n    source: {kind: hf, repo: o/e}\n",
+        encoding="utf-8")
+    rc = main(["build", "broken.yaml", "--json"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    lines = [l for l in out.splitlines() if l.strip()]
+    assert lines, "no events at all - the failure was invisible to the stream"
+    events = [json.loads(l)["event"] for l in lines]
+    assert events[-1] == "done"
+    assert any(k == "error" for k in events), events
+
+
+def test_a_custom_smoke_script_leaves_the_same_proof_as_the_builtin(
+        tmp_path, monkeypatch):
+    """export_is_done() reads .smokepass.txt; the smoke verb's custom-script
+    path returned a verdict without writing it, so every resume re-ran the
+    proof. Same marker, same content as export's custom path."""
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "my_smoke.py"
+    script.write_text("import sys; print('ok')\n", encoding="utf-8")
+    recipe = tmp_path / "recipe.yaml"
+    recipe.write_text(
+        "schema_version: 1\nname: t\nsize: 0.5B\n"
+        "experts:\n"
+        "  - name: a\n    source: {kind: hf, repo: o/d}\n"
+        "  - name: b\n    source: {kind: hf, repo: o/e}\n"
+        "smoke:\n  script: my_smoke.py\n",
+        encoding="utf-8")
+    out = tmp_path / "msmoe_run_0.5B"
+    out.mkdir(parents=True)
+    gguf = out / "msmoe-0.5B-f16.gguf"
+    gguf.write_bytes(b"x")
+    assert main(["smoke", "recipe.yaml"]) == 0
+    marker = out / "msmoe-0.5B-f16.gguf.smokepass.txt"
+    assert marker.is_file(), (
+        "a custom smoke that passed left no proof - export_is_done() cannot "
+        "see it and every resume re-runs the script")
+    assert "custom script" in marker.read_text(encoding="utf-8")

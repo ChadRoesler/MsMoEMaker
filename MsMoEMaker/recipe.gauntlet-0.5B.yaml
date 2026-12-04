@@ -59,6 +59,8 @@ experts:
     source: 
       kind: local
       path: ./gauntlet_notes
+# Synth shape #1: a plain domain expert - the teacher writes D&D lore, no
+# think block, no tool calls.
   - name: lore
     source:
       kind: synth
@@ -74,23 +76,22 @@ tools_expert:
   name: agentcore
   examples: 10000
 
-# Synth shape #4: the ROSTER reasoning expert, injected by flag rather than
+# Synth shape #3: the ROSTER reasoning expert, injected by flag rather than
 # written into `experts:`.
 #
-# BOTH SHAPES ON PURPOSE. The `shell` expert above keeps its `reasoning: true`
-# - that is the DILUTED shape, a domain expert whose token budget goes mostly
-# to English prose, and this recipe is the one place we want it exercised so
-# the two corpora can be diffed side by side. This block is the UNDILUTED
-# shape: its questions are drawn across every other expert's domain (Python,
-# C#, PowerShell, docs, notes, lore - not itself, not agentcore), so it learns
-# the register of deliberation instead of one subject.
+# THE UNDILUTED ROSTER SHAPE. Its questions are drawn across every other
+# expert's domain (Python, C#, PowerShell, docs, notes, lore - not itself,
+# not agentcore), so it learns the register of deliberation instead of one
+# subject. The DILUTED shape - `reasoning: true` on a domain expert - is
+# deliberately not exercised here; the roster shape is the one this recipe
+# exists to measure.
 reasoning_expert:
   name: deliberation
   examples: 2000               # per-expert trace count, like `lore` above
 
 abliterate:                   # tier 5: the decensor pass, adapter export
   enabled: true               #   exercises the "adapter is loadable" fix
-  n_trials: 200                #   a gauntlet-sized study, not 200
+  n_trials: 200                #   the full study: 200 Optuna trials
   seed: 42
   trial_index: 0              #   deterministic: first Pareto-front trial
   checkpoint_action: continue #   resume the study, never re-run it

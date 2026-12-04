@@ -49,6 +49,48 @@ def test_an_entry_that_chooses_where_it_lands_is_refused(tmp_path, entry, word):
     assert word in str(exc.value)
 
 
+# ── the zip bomb, refused before the first byte lands ────────────────────────
+
+class TestTheExtractBombGuard:
+    """read() bounds the recipe and manifest; the data entries are the
+    unbounded half. A real corpus runs to gigabytes, so the caps are
+    generous - and a bomb is a thousand times past generous."""
+
+    def test_a_single_entry_over_the_cap_is_refused(self):
+        with pytest.raises(pack.UnreadableBundle, match="per-entry cap"):
+            pack._refuse_oversized_entries(
+                [("data/x/file.jsonl", pack.MAX_ENTRY_BYTES + 1)])
+
+    def test_many_small_entries_over_the_total_are_refused(self):
+        entries = [(f"data/x/f{i}.jsonl", 1 << 30) for i in range(65)]
+        with pytest.raises(pack.UnreadableBundle, match="bundle cap"):
+            pack._refuse_oversized_entries(entries)
+
+    def test_a_legit_corpus_passes(self):
+        pack._refuse_oversized_entries(
+            [(f"data/x/f{i}.jsonl", 1 << 28) for i in range(32)])
+
+    def test_extract_consults_the_guard(self, tmp_path, monkeypatch):
+        """The wiring matters: a guard that extract() never calls is a guard
+        that does not exist. (The helper itself is unit-tested above; a REAL
+        8 GiB entry cannot be written in a test, so the wiring is proven by
+        handing extract() a guard that refuses and watching it get asked.)"""
+        calls = []
+
+        def _fake_guard(entries):
+            calls.append(list(entries))
+            raise pack.UnreadableBundle("guard said no")
+
+        monkeypatch.setattr(pack, "_refuse_oversized_entries", _fake_guard)
+        p = _bundle(tmp_path, extra=[("data/x/big.jsonl", "hi")])
+        with pytest.raises(pack.UnreadableBundle, match="guard said no"):
+            pack.extract(p, tmp_path / "out")
+        assert calls, "extract() never consulted the size guard"
+        names = [name for name, _ in calls[0]]
+        assert "data/x/big.jsonl" in names
+        assert any(not n.endswith("/") for n in names)
+
+
 def test_a_symlink_entry_is_refused(tmp_path):
     p = tmp_path / "link.zip"
     with zipfile.ZipFile(p, "w") as zf:

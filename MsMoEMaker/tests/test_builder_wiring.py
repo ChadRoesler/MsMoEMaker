@@ -75,7 +75,18 @@ def wired(tmp_path, monkeypatch, request):
 
     # ---- fake stage modules -------------------------------------------------
     data_mod = types.ModuleType("data")
-    data_mod.collect_corpus = lambda *a, **kw: dict(corpora)
+
+    def _fake_collect(config, languages=None, sources=None, callback=None,
+                      token_budgets=None, shard_caps=None, present=None, **kw):
+        # RECORDS that the builder asked "what did you skip", and answers
+        # honestly for this fixture: the corpora are pre-seeded on disk, so
+        # an honest collector reports them all as already present.
+        if present is not None:
+            present.update(corpora)
+            seen["corpus_present_asked"] = sorted(present)
+        return dict(corpora)
+
+    data_mod.collect_corpus = _fake_collect
     # RECORDS, and takes **kw for the same reason verify_stitch's fake
     # does: a stub that mirrors today's signature exactly is a stub that
     # turns tomorrow's new argument into a TypeError in a fixture.
@@ -154,7 +165,7 @@ def wired(tmp_path, monkeypatch, request):
     # stub that deletes real directories is a fixture with teeth.
     router.router_dir = lambda config: str(out_root / "moe_trained_absent")
 
-    def _fake_router(config, final_dir, safe_names, expert_corpus_paths):
+    def _fake_router(config, safe_names, expert_corpus_paths):
         seen["router_arg"] = dict(expert_corpus_paths)
         return str(out_root / "moe_trained")
 
@@ -212,6 +223,17 @@ def wired(tmp_path, monkeypatch, request):
 def test_the_pipeline_completes(wired):
     result, _, _, _ = wired
     assert result.ok, result.message
+
+
+def test_the_builder_asks_the_collector_what_it_skipped(wired):
+    """The in-package builder always painted data.corpus DONE, even when
+    every corpus was reused from disk - the subprocess path maps the legacy
+    summary line onto SKIPPED, and this path lost the distinction. The
+    builder now asks the collector's own skip branches for the answer."""
+    _, seen, _, _ = wired
+    assert seen.get("corpus_present_asked") == ["csharp", "python"], (
+        "the builder did not ask collect_corpus which corpora were already "
+        "present - a resume will keep reading as a fresh run")
 
 
 class TestOnlyOneExpert:
@@ -387,7 +409,7 @@ class TestRouterRefusesTheWrongShape:
         d.mkdir()
         cfg = types.SimpleNamespace(output_root=str(tmp_path), force=False)
         with pytest.raises(Exception) as exc:
-            train_router(cfg, "moe", ["python"], {"python": str(d)})
+            train_router(cfg, ["python"], {"python": str(d)})
         msg = str(exc.value)
         assert "specialist_dirs" in msg or "corpus" in msg.lower(), msg
         assert "IsADirectory" not in exc.typename, (

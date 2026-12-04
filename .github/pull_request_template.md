@@ -15,9 +15,10 @@
 
 ## Documentation checklist
 
-- [ ] No user-visible behavior changed
-- [ ] Updated `MsMoEMaker/docs/CLI.md` for command/flag changes
-- [ ] Updated `MsMoEMaker/docs/ARCHITECTURE.md` for stage/event/contract changes
-- [ ] Updated `MsMoEMaker/docs/TROUBLESHOOTING.md` for failure/remediation changes
-- [ ] Updated `MsMoEMaker/README.md` quick-start sections when onboarding path changed
+The docs live in `wiki/` and the two READMEs (see CONTRIBUTING.md); update in the same PR:
+
+- [ ] Updated `wiki/CLI-Reference.md` for command/flag changes
+- [ ] Updated `wiki/Architecture.md` for stage/event/contract changes
+- [ ] Updated `wiki/Troubleshooting-Signatures.md` for failure/remediation changes
+- [ ] Updated `README.md` / `MsMoEMaker/README.md` quick-start sections when the onboarding path changed
 - [ ] Confirmed links are valid (CI docs-check should pass)

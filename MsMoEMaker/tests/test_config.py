@@ -136,6 +136,109 @@ class TestResolveRoots:
                     assert "fraunkenstein" not in v.lower()
                     assert "qwen" not in v.lower()
 
+    def test_a_literal_brace_in_a_root_path_is_a_path_not_a_format_error(self):
+        """str.format on a user path raises KeyError for a literal brace.
+        Only the {size} placeholder this module owns may be substituted; a
+        path like 'corpora/{size}/x_{id}' is a real path, not a format
+        string."""
+        import types
+        roots = types.SimpleNamespace(
+            data="corpora/{size}/x_{id}", output="runs/v{size}")
+        out = config.resolve_roots("0.5B", dryrun=False, roots=roots)
+        assert out["data"] == "corpora/0.5B/x_{id}"
+        assert out["output"] == "runs/v0.5B"
+
+
+class TestInstructSniffingIsCaseInsensitive:
+    """The substitution and its warning must agree on case. They once did
+    not: the resolver honoured only capital-I 'Instruct' while the warning
+    also accepted lowercase, so a lowercase-instruct base was silently
+    swapped with no warning at all. Both sides now lowercase."""
+
+    def test_a_lowercase_instruct_base_is_honoured_not_substituted(self):
+        from ms_moe_maker.config.recipe import Recipe, Expert, Source
+        rec = Recipe(name="t", base="Qwen/Qwen2.5-Coder-0.5B-instruct",
+                     size="0.5B",
+                     experts=[Expert(name="python",
+                                     source=Source(kind="code"))])
+        pc = config.build_config(rec)
+        assert pc.base == "Qwen/Qwen2.5-Coder-0.5B-instruct"
+
+    def test_a_lowercase_instruct_base_raises_no_substitution_warning(self):
+        from ms_moe_maker.config import recipe as R
+        rec, _ = R.parse({
+            "schema_version": 1, "name": "t",
+            "base": "Qwen/Qwen2.5-Coder-0.5B-instruct",
+            "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                        {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]})
+        _, warns = R.validate(rec)
+        assert not any("SUBSTITUTE" in w for w in warns), warns
+
+    def test_a_plain_base_still_substitutes_and_warns(self):
+        """The case fix must not quietly widen what gets honoured: a base
+        naming neither variant is still swapped, and still says so."""
+        from ms_moe_maker.config import recipe as R
+        rec, _ = R.parse({
+            "schema_version": 1, "name": "t",
+            "base": "Qwen/Qwen2.5-Coder-0.5B",
+            "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                        {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]})
+        _, warns = R.validate(rec)
+        assert any("SUBSTITUTE" in w for w in warns), warns
+        pc = config.build_config(rec)
+        assert pc.base != rec.base
+
+
+class TestTheWriteOnlyLeversAreNowRead:
+    """The ladder for MSMOE_LOAD_IN_4BIT / MSMOE_TARGET_STEPS, stated once:
+    CLI flag > recipe > env. The recipe wins by default - its explicit
+    answer beats the environment, and only a silent recipe falls back to it.
+    translate writes the recipe's values to the env as TRANSPORT for the
+    legacy child. --env-wins is the deliberate flip, folded into the recipe
+    before any resolver runs (see cli/build._apply_cli_overrides)."""
+
+    @staticmethod
+    def _rec(**extra):
+        from ms_moe_maker.config import recipe as R
+        body = {"schema_version": 1, "name": "t", "size": "0.5B",
+                "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                            {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]}
+        body.update(extra)
+        rec, _ = R.parse(body)
+        return rec
+
+    def test_the_recipe_wins_over_a_target_steps_export(self, monkeypatch):
+        monkeypatch.setenv("MSMOE_TARGET_STEPS", "777")
+        pc = config.build_config(self._rec(budget={"target_steps": 150}),
+                                 dryrun=False)
+        assert pc.target_steps == 150, (
+            "an ambient export silently rebuilt the recipe at different "
+            "settings - the machine-dependence the defaults layer exists to "
+            "kill. The recipe wins; --env-wins is the deliberate way around "
+            "it.")
+
+    def test_load_in_4bit_env_is_read_when_the_recipe_is_silent(self, monkeypatch):
+        monkeypatch.setenv("MSMOE_LOAD_IN_4BIT", "1")
+        pc = config.build_config(self._rec(), dryrun=False)
+        assert pc.load_in_4bit is True
+
+    def test_an_explicit_false_beats_the_env(self, monkeypatch):
+        """use_vllm's semantics, applied here: False is an answer, not
+        silence, and it must beat a stale export."""
+        monkeypatch.setenv("MSMOE_LOAD_IN_4BIT", "1")
+        pc = config.build_config(
+            self._rec(runtime={"load_in_4bit": False}), dryrun=False)
+        assert pc.load_in_4bit is False
+
+    def test_translate_writes_the_recipe_value_even_over_an_export(self, monkeypatch):
+        """Transport, not override: the legacy child must get the recipe's
+        number, so the env var never echoes a stale ambient export. A
+        deliberate export is folded in by --env-wins BEFORE translate runs."""
+        from ms_moe_maker.config.levers import translate
+        monkeypatch.setenv("MSMOE_TARGET_STEPS", "999")
+        tr = translate(self._rec(budget={"target_steps": 150}))
+        assert tr.env.get("MSMOE_TARGET_STEPS") == "150"
+
 
 class TestEnvBool:
     """_env_bool respects environment variables."""

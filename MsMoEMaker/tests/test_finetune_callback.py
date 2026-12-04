@@ -126,12 +126,48 @@ def test_a_half_saved_specialist_does_not_count_as_done(tmp_path):
 
 
 def test_finetune_imports_without_transformers():
-    """The reason the factory exists at all."""
+    """The reason the factory exists at all.
+
+    The delta is measured rather than assumed: torch may already be in this
+    interpreter (the suite stubs it elsewhere, a dev box has it installed),
+    and `assert "torch" not in sys.modules` fails on the environment, not on
+    this module. This test used to be exactly that assertion with an `or
+    True` taped on - a tautology that guarded nothing. What can be truthfully
+    claimed is that importing finetune added no heavy top-level module, and
+    that claim is the contract.
+    """
     import importlib
-    import ms_moe_maker.train.finetune as f
+    before = set(sys.modules)
+    import ms_moe_maker.train.finetune as f  # noqa: E402 - ordering is the test
+    after = set(sys.modules) - before
+    heavy = ("torch", "transformers", "datasets", "trl", "peft",
+             "accelerate", "safetensors", "bitsandbytes")
+    dragged = sorted(m for m in after if m.split(".")[0] in heavy)
+    assert not dragged, (
+        f"importing train.finetune dragged heavy modules: {dragged}")
     importlib.reload(f)
-    assert "torch" not in sys.modules or True   # nothing heavy at import time
     assert callable(f.make_heartbeat_callback)
+
+
+def test_the_training_rows_end_in_one_eos_not_two():
+    """The doubled-EOS bug synth._finish was built to fix also lived in the
+    two training format paths: `chat_template + eos_token` appended a second
+    stop token after the template's own. Both now route through the one
+    _finish. Source guard, because the closures only run inside a torch
+    build."""
+    import inspect
+
+    from ms_moe_maker.train import finetune as f
+    from ms_moe_maker.train import router as r
+
+    for mod in (f, r):
+        flat = "".join(inspect.getsource(mod).split())
+        assert "+tokenizer.eos_token" not in flat, (
+            f"{mod.__name__} still appends eos_token to the chat template - "
+            f"the doubled-stop bug _finish exists to kill")
+        assert "_finish(" in flat, (
+            f"{mod.__name__} does not route its training rows through "
+            f"synth._finish")
 
 
 # ── Adapter-base refusal and the dense save ─────────────────────────────────

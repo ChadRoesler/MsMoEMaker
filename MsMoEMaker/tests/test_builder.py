@@ -217,3 +217,19 @@ class TestConfigConstants:
         from ms_moe_maker.config.pipeline import CODE_LANGUAGES
         assert isinstance(CODE_LANGUAGES, list)
         assert len(CODE_LANGUAGES) == 4
+
+
+class TestCorpusStageStatus:
+    """data.corpus reports SKIPPED only when every corpus it was expected to
+    collect was already on disk; DONE otherwise - an all-generated build
+    reports DONE, because the stage ran and had nothing to do."""
+
+    def test_all_present_is_skipped(self):
+        assert builder._corpus_all_present({"a", "b"}, {"a", "b"}) is True
+
+    def test_a_partial_resume_is_not_skipped(self):
+        assert builder._corpus_all_present({"a", "b"}, {"a"}) is False
+
+    def test_nothing_expected_is_done(self):
+        assert builder._corpus_all_present(set(), set()) is False
+        assert builder._corpus_all_present(set(), {"a"}) is False

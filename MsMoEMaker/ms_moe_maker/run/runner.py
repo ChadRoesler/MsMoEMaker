@@ -205,7 +205,8 @@ class Runner:
     def __init__(self, recipe: Any, pipeline: Path, translation: Translation,
                  events: Events, cwd: Optional[Path] = None,
                  dryrun: bool = False, python: Optional[str] = None,
-                 builder: bool = False, only: Sequence[str] = ()) -> None:
+                 builder: bool = False, only: Sequence[str] = (),
+                 timeout: Optional[int] = None) -> None:
         self.recipe = recipe
         self.pipeline = Path(pipeline) if pipeline else None
         self.builder = builder
@@ -229,6 +230,12 @@ class Runner:
         # `import torch` - which is not a missing dependency, it is the right
         # dependency in the other venv.
         self.python = python or sys.executable
+
+        # Seconds of silence a --pipeline child may produce before the wrapper
+        # kills it. None/0 means the manifest's stale window. See
+        # run_subprocess - the manifest has always known how to spot a hung
+        # build; this is what lets the runner act on the same fact.
+        self.timeout = timeout
 
         # ONE RESOLVER, NOT TWO. This used to call
         # resolve_roots(recipe.size, dryrun) with the RAW recipe size, which is
@@ -446,8 +453,15 @@ class Runner:
                          "settings could not be fingerprinted - resume cannot "
                          "be verified from either side")],
                         ["unknown"])
-            except Exception:
-                prev = None
+            except Exception as exc:
+                # FAIL CLOSED, SAME AS EVERY BRANCH AROUND IT. "Could not
+                # verify" must never read as "verified clean" - a resume guard
+                # that fails open on a surprise is not a guard.
+                return ([Change(None, text=(
+                    f"the previous manifest could not be read "
+                    f"({exc.__class__.__name__}) and this run's settings could "
+                    f"not be fingerprinted - resume cannot be verified"))],
+                    ["unknown"])
             if prev is None:
                 return [], []
             finished = [s.id for s in prev.stages
@@ -467,8 +481,15 @@ class Runner:
                      "the previous manifest is unreadable (corrupt or "
                      "truncated) - refusing to guess about resume")],
                     ["unreadable"])
-        except Exception:
-            return [], []
+        except Exception as exc:
+            # FAIL CLOSED. Only the named corrupt-file case above is an
+            # expected failure; a surprise here is still "we could not
+            # verify", which is the one thing this guard must never report
+            # as clean.
+            return ([Change(None, text=(
+                f"the previous manifest could not be read "
+                f"({exc.__class__.__name__}) - resume cannot be verified"))],
+                ["unknown"])
         if prev is None:
             return [], []
         if not prev.build_id:
@@ -680,8 +701,54 @@ class Runner:
             text=True, bufsize=1, errors="replace")
 
         assert proc.stdout is not None
+
+        # THE HUNG CHILD, GIVEN A DEADLINE. Reading the pipe directly blocks
+        # forever on a child that stops writing, so the wrapper hung beside it
+        # - while the manifest's stale() heartbeat, which exists to spot
+        # exactly that, was a fact the runner could not act on. A pump thread
+        # decouples reading from waiting, so the loop below can time out on
+        # SILENCE, kill the child and report honestly instead of freezing the
+        # console that launched it.
+        #
+        # The timeout is IDLE time, not wall-clock: a long build that keeps
+        # reporting stays alive; a dead one cannot. The default is the
+        # manifest's own stale window, so the wrapper and every reader agree
+        # on what "quiet too long" means. --pipeline-timeout N overrides it.
+        import queue
+        import threading
+
+        idle_timeout = int(self.timeout or 0) or mf.STALE_AFTER_SECONDS
+        lines: "queue.Queue" = queue.Queue()
+
+        def _pump() -> None:
+            for raw in proc.stdout:  # type: ignore[union-attr]
+                lines.put(raw)
+            lines.put(None)  # EOF sentinel
+
+        threading.Thread(target=_pump, daemon=True).start()
+
+        killed_idle = False
+        code = None
         try:
-            for raw in proc.stdout:
+            while True:
+                try:
+                    raw = lines.get(timeout=idle_timeout)
+                except queue.Empty:
+                    if proc.poll() is not None:
+                        raw = lines.get()   # exited: drain what remains
+                    else:
+                        proc.kill()
+                        proc.wait()
+                        killed_idle = True
+                        self.ev.say(
+                            f"   the pipeline went quiet for {idle_timeout}s "
+                            f"- killed it. A viewer's stale() check would "
+                            f"already have concluded the same thing; the "
+                            f"wrapper now acts on that fact instead of "
+                            f"hanging beside it.")
+                        break
+                if raw is None:
+                    break
                 line = raw.rstrip("\n")
                 # Pass the child's own words through untouched. A wrapper that
                 # swallows the log it is summarising makes debugging strictly
@@ -694,7 +761,10 @@ class Runner:
         ok = code == 0
         if not ok:
             hint = ""
-            if self._missing_module:
+            if killed_idle:
+                hint = (f"; the pipeline went quiet for {idle_timeout}s and "
+                        f"was killed - the manifest will say why")
+            elif self._missing_module:
                 hint = (f"; the pipeline was run with {self.python} and could "
                         f"not import {self._missing_module!r} - that is an "
                         f"environment answer, not a missing dependency. Point "

@@ -26,7 +26,7 @@ can tell its specialists moved under it, which is what `--only` guarantees.
 > Not a coding model. A coding model shaped like *your* stack.
 
 The real product is the factory, not the model. Swap the expert list and
-someone else gets their own Ms.MoE.
+someone else gets their own Ms.MoE build.
 
 ---
 
@@ -39,9 +39,9 @@ pip install ms-moe-maker[train]     # on the box that actually builds
 
 The base install depends only on `pyyaml`, and that is the point:
 `ms-moe-maker validate` and `build --plan` run on a laptop with no GPU, so you
-can check a recipe and read what it will cost before going near a machine that
-can run it. Every torch import in the package is inside a function, so the base
-install imports cleanly.
+can check a recipe and estimate cost before going near a machine that can run
+it. Every torch import in the package is inside a function, so the base install
+imports cleanly.
 
 `[train]` adds torch, transformers, datasets, safetensors, accelerate, peft and
 trl — everything the build stages actually touch. The stitcher is vendored, so
@@ -60,19 +60,19 @@ still works:
 | Specialists someone trained | `ms-moe-maker[train]` | ...and `stitch`, `router`, `eval` |
 | A box with a GPU | `ms-moe-maker[train]` | the whole build |
 
-The second row is the one worth knowing about. `export` and `smoke` shell out to
-llama.cpp and import nothing but the standard library — so a person handed a
-finished MoE can convert it to GGUF and **prove it generates**, with no ML stack
-installed at all. Release CI asserts that, so it stays true.
+The second row is the one worth knowing about. `smoke` shells out to llama.cpp
+and imports nothing but the standard library, so a person handed a finished MoE
+or GGUF can still **prove it generates** with no ML stack installed. Release CI
+asserts that, so it stays true.
 
-## Use
+## Quick start
 
 ```bash
 # Start from nothing
 ms-moe-maker init > recipe.yaml
 ms-moe-maker init --template dnd > recipe.yaml
 
-# Discover what's available (zero side-effects, returns JSON)
+# Discover what's available (zero side effects, returns JSON)
 ms-moe-maker describe
 
 # Validate recipe structure — no pipeline, no GPU, no network
@@ -107,6 +107,15 @@ ms-moe-maker eval recipe.yaml --mode routing
 
 # Does it answer better than one expert alone?
 ms-moe-maker eval recipe.yaml --mode quality
+
+# Is any one repo eating a corpus? (exit 2 when findings exist)
+ms-moe-maker corpus recipe.yaml
+
+# Convert + smoke an already-built MoE (no ML stack needed)
+ms-moe-maker export recipe.yaml
+
+# Freeze the recipe, resolved, into a zip you can hand to someone
+ms-moe-maker bundle recipe.yaml
 ```
 
 `--plan` and `--dryrun` differ on purpose. `--plan` resolves everything and runs
@@ -115,8 +124,8 @@ rung — cheap, but it needs torch like any other build.
 
 ## The recipe
 
-A build, as a document. You can hand it to someone who doesn't have your box
-and they get your run.
+A build as a document. You can hand it to someone who doesn't have your box,
+and they can reproduce your run.
 
 ### Minimal recipe
 
@@ -161,10 +170,10 @@ budget:
   max_seq_length: 1024
 ```
 
-One thing to know before it surprises you: `min_samples` is a floor, not a
-target, and it **rises to meet `router_mix_total`** — the router's mix is drawn
-from the training split, so each expert needs enough collected documents to
-fill its share of the mix. The run says so when it happens. See
+One thing to know up front: `min_samples` is a floor, not a target, and it
+**rises to meet `router_mix_total`** — the router's mix is drawn from the
+training split, so each expert needs enough collected documents to fill its
+share of the mix. The run tells you when this happens. See
 [`corpus:`](#corpus--how-much-text-and-how-varied) below.
 
 `--dryrun` is a different thing: it also relabels the run and writes to a
@@ -174,11 +183,158 @@ can tell which of the two you are about to start.
 
 See `recipe.flow-0.5B.yaml` for a complete worked example.
 
+### Defaults, and setting a box up for someone else
+
+Every knob below has a default. Those defaults live in a **file**, not in the
+code, so you can configure a machine once — for yourself, or for someone you're
+handing it to — and every recipe on that box inherits it without saying a word.
+
+A defaults file is just **a recipe with no experts**. Same keys, same blocks,
+same `-1` sentinels, same typo warnings. Anything you can write in a recipe's
+`budget:` / `corpus:` / `router:` blocks, you can write here.
+
+Start from a commented starter rather than from memory:
+
+```bash
+ms-moe-maker init --defaults-template          # writes ~/.msmoe/defaults.yaml
+ms-moe-maker init --defaults-template --output -   # or just look at it
+```
+
+```yaml
+# ~/.msmoe/defaults.yaml — the box, set up once
+budget:  { target_steps: 400 }
+corpus:  { max_samples: 9000, router_mix_total: 8000 }
+tools_expert: { teacher: Qwen/Qwen2.5-7B-Instruct }
+```
+
+```yaml
+# and then this is a whole recipe
+schema_version: 1
+name: sister-moe
+size: 0.5B
+tools_expert: true
+experts:
+  - name: python
+    source: { kind: stack, language: Python }
+  - name: markdown
+    source: { kind: stack, language: Markdown }
+```
+
+Layers, later wins — and **the recipe always wins**:
+
+| | where | |
+|---|---|---|
+| 1 | built in | a floor that can never be missing, so the tool always runs |
+| 2 | `<package>/assets/defaults.yaml` | what ships |
+| 3 | `~/.msmoe/defaults.yaml` | **the file you edit for someone else** (or `$MSMOE_DEFAULTS`) |
+| 4 | `--defaults PATH` | explicit, for CI and for reproducing someone else's run |
+| 5 | the recipe | always |
+
+`-1` still means "you decide" at every layer, so it falls through instead of
+overwriting the layer below.
+
+`experts:`, `name:` and `template:` are **not** accepted in a defaults file.
+Those describe one build, not a box.
+
+#### Your hardware, and your checkpoints
+
+Two blocks are the other way round — **box only**. A recipe may *name* a tier;
+it may not redefine one, or the same recipe would mean different hardware
+depending on who ran it.
+
+```yaml
+tiers:
+  spark:
+    default_size: 14B        # this box would rather not reach for 32B
+    default_lora_r: 96
+  orin_agx:                  # a tier the tool has never heard of
+    like: spark              # inherit the rest, change three things
+    max_vram_gb: 64
+    default_size: 7B
+    default_quant: Q5_K_M
+
+models:
+  "0.5B": D:/models/Qwen2.5-Coder-0.5B-Instruct   # a local mirror
+  "7B":
+    safe: Qwen/Qwen2.5-Coder-7B
+    abliterated: huihui-ai/Qwen2.5-Coder-7B-Instruct-abliterated
+```
+
+Adding hardware is the normal case, not the exotic one, so an unknown tier name
+is *created*, not refused. It needs either every field or a `like:` to inherit
+from — and if it's missing something, the run says which. Nothing here raises:
+a bad tier, an unknown field, a `like:` pointing at nothing, or a recipe asking
+for a tier this box doesn't have all come back as warnings.
+
+`--describe` reports the tiers **this install** actually offers, so a
+`ms-moe-maker build --plan` tells you what your tier means here:
+
+```
+Ms.MoE — sister-moe  size=7B  tier=orin_agx
+  tier     orin_agx: 64 GB, default 7B, lora_r 96, Q5_K_M
+  base     /mnt/models/Qwen2.5-Coder-7B-Instruct-abliterated
+```
+
+**Where did that number come from?** `validate` and `build --plan` print every
+value that came from outside the recipe, and name the file:
+
+```
+DEFAULTS (5 from outside the recipe):
+  budget.target_steps      <- ~/.msmoe/defaults.yaml
+  corpus.max_samples       <- ~/.msmoe/defaults.yaml
+  tools_expert.teacher     <- ~/.msmoe/defaults.yaml
+```
+
+#### Two IDs, because there are two questions
+
+Because defaults live on the box, a recipe on its own no longer fully determines
+a build. So there are two ids and they mean different things:
+
+| | answers |
+|---|---|
+| `recipe_id` | is this the recipe you sent me? |
+| `build_id` | will my machine build what yours did? |
+
+Both print in `validate` and `build --plan`. `recipe_id` is the recipe **as
+written** — it does not move when you change your box.
+
+The run manifest records the `build_id`, the whole resolved configuration, and a
+hash of every defaults file that contributed. That is what lets a resumed build
+notice it is not the same build:
+
+```
+REFUSING TO RESUME: this run directory was built by a different build.
+2 stage(s) already finished and would be kept as-is: data.corpus, finetune.python
+
+What changed:
+  · target_steps: 400 -> 1200
+  · defaults file box.yaml: 4d38202c5581 -> 22de8b740060
+
+Pick one:
+  --force                 rebuild everything with the new settings
+  --defaults <the old file>   reproduce the original build
+  build somewhere else    change roots.output, keep both
+```
+
+Without that, changing a knob halfway through a build gives you a model whose
+specialists were trained differently from each other — silently, because
+finished stages skip themselves. It only refuses when something is already
+finished and would be inherited; a fresh directory just gets restamped.
+
+Pass `--defaults` when you need two machines to agree, and read the
+provenance block when they do not.
+
+`ms-moe-maker --describe` reports what a box presets — the layers, whether each
+is present, its hash, and which key came from which file — so a front-end can
+show a machine's configuration without re-implementing the merge. Under
+`--json`, `validate` and `build` emit a `defaults` event carrying the same
+provenance.
+
 ### Every knob, and what actually moves
 
 Everything below is optional. A recipe with nothing but `experts:` builds.
-This section is for when you want to turn something and would like to know
-what it does before you spend four hours finding out.
+This section is for when you want to adjust a knob and understand what it does
+before spending four hours finding out.
 
 Where a number here is called **measured**, it came off a real run on a DGX
 Spark at 0.5B with three code experts, top-2 of 3 — not off a napkin. Where
@@ -330,6 +486,12 @@ why `random` is the default.
 | `router_mix_total` | 16000 (4000 dry) | Rows in the stratified mix the gate trains on. Divided by `batch × accum` and multiplied by `epochs`, this is the router's step count — the number that decides whether the MoE routes at all. |
 | `per_repo_cap` | 20 | Most files **one repository may contribute to one language**. Not a tuning knob: measured, a single enterprise codebase filled 78% of a C# corpus and the expert learned one company's house style instead of the language. |
 | `max_shards` | 80 | How many corpus shards the scan may pull before giving up, at roughly 0.57 GB each. |
+| `synth_samples` | 15000 (2000 dry) | Traces to **generate** per generated expert. A target, not a ceiling — the teacher runs until it hits it, so this knob is time. `max_samples` caps it. |
+
+One expert can also carry its own numbers: `tokens: 12_000_000` on an expert
+overrides that expert's collection budget, `source.max_shards` narrows the scan
+window for one source, and `source.examples` overrides `synth_samples` for one
+generated expert.
 
 Two things here talk to each other, and you should know it before it surprises
 you:
@@ -425,9 +587,9 @@ specialist trains, so the stitched MoE inherits it too.
 | `smoke.tokens` | 48 | Tokens to generate when checking the GGUF is alive. |
 | `smoke.timeout` | 300 | Seconds before the smoke test gives up. |
 | `smoke.prompt` | "Write a function that works." | What to ask it. |
-| `smoke.script` | — | Replace the smoke test entirely. |
-| `roots.data` | `{size}/corpus` | Where corpora land. |
-| `roots.output` | `{size}/train` | Where checkpoints and the export land. |
+| `smoke.script` | — | Replace the smoke test entirely (script gets the GGUF path as argv[1]; exit 0 = pass). |
+| `roots.data` | `msmoe_data` | Where corpora land. `{size}` substitutes the resolved size. |
+| `roots.output` | `msmoe_run_{size}` | Where checkpoints and the export land. |
 
 Keep the `{size}` in `roots.output`. Without it every rung of the ladder writes
 to the same directory and the 3B run quietly eats the 0.5B one.
@@ -455,7 +617,7 @@ experts:
   - name: monster_manual
     source: { kind: hf, repo: PleiaSys/DnD-MonsterManual, text_field: text }
   - name: players_handbook
-    source: { kind: hf, repo: PleiaSys/DnD-PlayersHandbook, text_field: text }
+    source: { kind: hf, repo: PleiaSys/DnD-PlayerHandbook, text_field: text }
   - name: dm_guide
     source: { kind: hf, repo: PleiaSys/DnD-DMG, text_field: text }
 ```
@@ -472,7 +634,7 @@ Available templates: `code`, `dnd`, `math`, `culinary`.
 | `local` | Directory of .txt/.jsonl/.md files | Custom corpora |
 | `synth` | Generate traces from a teacher model | Agentcore / reasoning |
 
-Kinds are a **registry**, not a fixed list — another package can publish its own
+Kinds are a **registry**, not a fixed list. Another package can publish its own
 via the `ms_moe_maker.corpus_kinds` entry point without sending a PR here.
 
 `gh` fetches one tarball from codeload rather than cloning, so there is no git
@@ -496,7 +658,7 @@ See `recipe.example.yaml` for the fully annotated version.
 
 A tool-calling specialist is the largest domain contrast a Ms.MoE can have —
 chat-formatted JSON-RPC against raw source — and it is the one expert whose
-corpus has to be *generated* rather than scraped. So it gets a dedicated knob
+corpus must be *generated* rather than scraped. So it gets a dedicated knob
 instead of a pile of synth plumbing:
 
 ```yaml
@@ -517,6 +679,92 @@ tools_expert:
 Anything you set wins over the default; `kind` is always `synth`. If an expert
 of that name already exists in your `experts:` list, it is used as the tools
 expert rather than duplicated.
+
+**`reasoning_expert:`** is the same on-ramp for a specialist whose whole job is
+the *register of deliberation* — it trains on reasoning traces drawn across
+every other expert's domain, so the gate has somewhere to send "let me think"
+traffic that does not belong to any one subject:
+
+```yaml
+reasoning_expert: true            # or a mapping: { name: deliberation, teacher: ... }
+```
+
+Same rules as `tools_expert:` — `true` uses the box's defaults, a mapping
+overrides key by key, and an expert of that name already on the list is used
+rather than duplicated. The two injected experts must not share a name:
+`validate` refuses that, because one expert with two jobs silently collapses
+into whichever generator ran last.
+
+### Reasoning bases, and forcing reasoning in
+
+Two different things, two knobs.
+
+**`base_kind`** — is the *base model already* a reasoner?
+
+```yaml
+base_kind: auto            # auto | reasoning | nonreasoning
+```
+
+`auto` sniffs the model id against the known reasoning families (see below);
+set it explicitly when the id isn't a known reasoning name. It only changes how
+the pipeline formats prompts and how eval reads the output — it does not make a
+non-reasoning base reason.
+
+**`reasoning: true` on a source** — *bake* reasoning into a specialist that
+doesn't have it. This is the R1-distill recipe: a reasoning teacher writes
+`<think>…</think>` + answer pairs on the expert's domain, and the specialist is
+fine-tuned on them. It works on **any** base, including a small non-reasoning
+Qwen:
+
+```yaml
+experts:
+  - name: python
+    source: { kind: stack, language: Python, reasoning: true }
+```
+
+The default reasoning teacher is `deepseek-ai/DeepSeek-R1-Distill-Qwen-7B`
+(`-1.5B` on a dryrun); set `teacher:` on the source to override it.
+
+#### The tag table is a file, on purpose
+
+**The families that ship**: DeepSeek, Qwen, OpenThink → Standard XML
+(`<think>`…`</think>`); Kimi → Interleaved Agentic XML; Llama → system-header
+tags. Eval scores the *answer*, and reports separately how often the model
+actually emitted a think block.
+
+A **wrong tag style is a silent wrong answer, not a crash.** The splitter finds
+no delimiters, reports "did not reason", and the whole think block gets scored
+as if it were the answer. So when a new model family ships a new delimiter, you
+should not have to wait for a release — drop a file:
+
+```yaml
+# ~/.msmoe/reasoning.yaml   (or point $MSMOE_REASONING at one)
+Families:
+  - Key: acme
+    FamilyName: Acme Thinkers
+    Models: [Acme-R2, acme-thinker]     # write what's on the model card
+    PreferredStyle: xml
+```
+
+Layers merge **by name** — adding one family never costs you the other four —
+and model names match loosely: case, spaces, dots and hyphens are ignored on
+both sides, so `Llama 3.1` matches `meta-llama/Llama-3.1-8B-Instruct`. The
+*longest* matching name wins, so the answer never depends on the order of the
+file.
+
+And because the two cases look identical from the outside, eval says so rather
+than guessing:
+
+```
+almost nothing emitted a think block, and this run expected '<think>'…'</think>'.
+That is either a model that does not reason or the WRONG TAG STYLE - the two
+look identical from here, and every quality score above includes the trace if
+it is the second.
+```
+
+The tags a run writes are stamped into its resolved config and carried, so eval
+splits with exactly the delimiters the generator used — and editing your table
+correctly changes the `build_id`.
 
 ## Where llama.cpp lives
 
@@ -557,14 +805,18 @@ lose an evening.
 
 ## The pipeline
 
-A recipe flows through six stages:
+A recipe flows through these stages — `preflight` always first, the rest as the
+recipe asks for them:
 
-1. **data.corpus** — Collect expert corpora (stack scan, HF download, local files)
-2. **data.synth** — Generate synthetic traces (if `kind: synth` experts)
-3. **finetune.*{expert}*** — LoRA specialist training (one stage per expert)
-4. **stitch** — Assemble the MoE skeleton from specialist checkpoints
-5. **router** — Train the router gate weights (stratified expert mix)
-6. **export.gguf** — Export GGUF and smoke-test it
+1. **preflight** — the cheap questions, asked before anything expensive starts
+2. **abliterate.base** — decensor the base (only when `abliterate:` is on)
+3. **data.corpus** — collect expert corpora (stack scan, HF download, local files)
+4. **data.synth** — generate synthetic traces (if `kind: synth` experts)
+5. **finetune.{expert}** — LoRA specialist training (one stage per expert)
+6. **gate.experts** — are the specialists different and routable? (multi-expert builds)
+7. **stitch** — assemble the MoE skeleton from specialist checkpoints
+8. **router** — train the router gate weights (stratified expert mix)
+9. **export.gguf** — export GGUF and smoke-test it
 
 The pipeline is fully modular. Each stage is an independent Python module. The
 orchestrator (`builder.py`) runs them in order, reports progress via a callback,
@@ -642,6 +894,7 @@ eval:
   held_out_fraction: 0.1
   num_samples: 20
   dead_threshold: 1.2       # minimum enrichment before "dead"
+  max_new_tokens: -1        # -1 = 256, or 1024 when the run reasons
 
 smoke:
   tokens: 48
@@ -664,12 +917,20 @@ which you can implement in any language you like.
 | `MSMOE_TIER` | Hardware tier (nano/xavier/spark) |
 | `MSMOE_LORA_R` | LoRA rank (integer) |
 | `HF_HOME` | HuggingFace cache location |
+| `HF_TOKEN` | Hugging Face token (also read from a `.env` next to the recipe) |
 | `MSMOE_DRYRUN=1` | Smallest rung (same as `--dryrun`) |
 | `MSMOE_BASE_MODEL` | Hard-code the base model instead of auto |
 | `MSMOE_LLAMA_CPP` | Path to llama.cpp |
+| `MSMOE_TARGET_STEPS` | Per-specialist step count — **beats the recipe only with `--env-wins`** |
+| `MSMOE_LOAD_IN_4BIT` | 4-bit training when the recipe is silent — **beats an explicit recipe only with `--env-wins`** |
+| `MSMOE_DIRECT_LOAD=1` | Router loads the skeleton via mmap streaming (lower peak memory) |
+| `MSMOE_ROUTER_4BIT=1` | Frozen router experts in nf4 (~28 GB), gate stays fp32 |
 
 The `MSMOE_*` names are inherited from the script this tool was carved out of
-and are still read for compatibility. New levers get `MSMOE_*`.
+and are still read for compatibility. New levers get `MSMOE_*`. The ladder is
+**CLI flag > recipe > env** — a recipe is a document you hand to someone else,
+so an exported variable never silently rebuilds it at different settings;
+`--env-wins` is the deliberate way to let the environment beat the recipe.
 
 ## Supported base models
 

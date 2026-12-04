@@ -53,6 +53,13 @@ NOTES_NAME = "NOTES.md"
 MAX_RECIPE_BYTES = 512 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 
+# Zip-bomb guards for extract(). `read()` bounds the RECIPE and the MANIFEST;
+# the DATA entries are the unbounded half. A real corpus runs to gigabytes,
+# so these are generous on purpose - and a bomb (the classic ones expand
+# into terabytes) is orders of magnitude past generous.
+MAX_ENTRY_BYTES = 8 << 30
+MAX_EXTRACT_TOTAL_BYTES = 64 << 30
+
 
 class UnreadableBundle(Exception):
     """The archive is not a bundle, or is one that must not be opened."""
@@ -229,6 +236,29 @@ def read(path: Path) -> Dict[str, Any]:
                 "executes": _executes(recipe_text)}
 
 
+def _refuse_oversized_entries(entries) -> None:
+    """Zip-bomb guard, on DECLARED sizes before a single byte is written.
+
+    The central directory is trusted for this one fact because zipfile
+    verifies every member's CRC as it streams: a size that lies does not
+    extract, it errors. A size that is honest and absurd is a bomb, and the
+    refusal is the whole archive, like every other refusal in this file.
+    """
+    total = 0
+    for name, size in entries:
+        if size > MAX_ENTRY_BYTES:
+            raise UnreadableBundle(
+                f"{name!r} declares {size} bytes uncompressed - over the "
+                f"{MAX_ENTRY_BYTES}-byte per-entry cap. Refusing the bundle "
+                f"rather than unrolling it onto your disk.")
+        total += size
+    if total > MAX_EXTRACT_TOTAL_BYTES:
+        raise UnreadableBundle(
+            f"data entries declare {total} bytes uncompressed - over the "
+            f"{MAX_EXTRACT_TOTAL_BYTES}-byte bundle cap. Refusing the "
+            f"bundle.")
+
+
 def extract(path: Path, dest: Path) -> List[str]:
     """Unpack a bundle into `dest`. Names are re-checked, then re-derived.
 
@@ -242,6 +272,9 @@ def extract(path: Path, dest: Path) -> List[str]:
     dest.mkdir(parents=True, exist_ok=True)
     written: List[str] = []
     with zipfile.ZipFile(path) as zf:
+        _refuse_oversized_entries(
+            (i.filename, i.file_size) for i in zf.infolist()
+            if not i.is_dir())
         for info in _safe_members(zf):
             if info.is_dir():
                 continue

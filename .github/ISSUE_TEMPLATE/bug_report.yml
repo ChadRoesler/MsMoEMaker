@@ -5,7 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before filing: check that the service is running (`/health`) and that your config is valid.
+        Before filing: reproduce on the latest release, and confirm the recipe
+        is valid (`ms-moe-maker validate recipe.yaml`). There is no service and
+        no /health endpoint - this is a CLI.
 
   - type: textarea
     id: what

@@ -14,12 +14,10 @@ import random
 import shutil
 import time
 import warnings
-from dataclasses import asdict
 from os.path import commonprefix
 
 import optuna
 import torch
-import torch.nn.functional as F
 import transformers
 from optuna import Trial, TrialPruned
 from optuna.exceptions import ExperimentalWarning
@@ -30,9 +28,11 @@ from optuna.trial import TrialState
 
 from .config import ExportStrategy, Settings
 from .evaluator import Evaluator
-from .model import AbliterationParameters, Model
+from .model import Model
+from .modifier import load_and_init_modifiers
+from .plugin import Context
 from .system import empty_cache
-from .utils import format_exception, get_trial_parameters, load_prompts, print
+from .utils import format_exception, load_prompts, print
 
 
 def _setup(settings: Settings) -> None:
@@ -94,9 +94,15 @@ def _auto_response_prefix(settings: Settings, model: Model, good_prompts, bad_pr
     settings.response_prefix = commonprefix(responses).rstrip(" ")
 
     if settings.response_prefix:
-        for cot_initializer, closed_cot_block in settings.chain_of_thought_skips:
+        for cot_initializer, cot_finalizer in settings.chain_of_thought_blocks:
             if settings.response_prefix.startswith(cot_initializer):
-                settings.response_prefix = closed_cot_block
+                # The template pre-filled the think block's OPENER, so the
+                # model's response continues INSIDE the block: the prefix is
+                # the initializer alone, and whatever else is common across
+                # responses is measured and appended. (The old closed-block
+                # spelling assumed templates that pre-fill the whole block,
+                # which is the smaller-model behaviour, not the common one.)
+                settings.response_prefix = cot_initializer
                 responses = model.get_responses_batched(prefix_check_prompts)
                 additional_prefix = commonprefix(responses).rstrip(" ")
                 if additional_prefix:
@@ -196,24 +202,16 @@ def run_abliteration(settings: Settings) -> str:
             'optimization to "minimize" or "maximize".'
         )
 
-    print("Calculating per-layer residual directions...")
-    good_means = model.get_residuals_mean(good_prompts)
-    bad_means = model.get_residuals_mean(bad_prompts)
-    residual_directions = F.normalize(bad_means - good_means, p=2, dim=1)
-
-    if settings.orthogonalize_direction:
-        # Projected abliteration: subtract only the component orthogonal to the
-        # "good" direction (https://huggingface.co/blog/grimjim/projected-abliteration).
-        good_directions = F.normalize(good_means, p=2, dim=1)
-        projection_vector = torch.sum(residual_directions * good_directions, dim=1)
-        residual_directions = (
-            residual_directions - projection_vector.unsqueeze(1) * good_directions
-        )
-        residual_directions = F.normalize(residual_directions, p=2, dim=1)
-        del good_directions, projection_vector
-
-    del good_means, bad_means
-    empty_cache()
+    # THE MODIFIER LAYER (jammed in from upstream v2). Whatever the recipe
+    # chose - Abliteration (the default) or ARA - the trial loop below is
+    # identical: suggest parameters, reset, modify, score. The modifier owns
+    # its own prompts, its own directions or module I/O, and its own LoRA
+    # rank.
+    modifier_entries = load_and_init_modifiers(settings, model)
+    modifier_entry = modifier_entries[0]
+    modifier = modifier_entry.modifier
+    modifier_name = modifier_entry.name
+    ctx = Context(settings=settings, model=model)
 
     trial_index = 0
 
@@ -222,63 +220,16 @@ def run_abliteration(settings: Settings) -> str:
         trial_index += 1
         trial.set_user_attr("index", trial_index)
 
-        direction_scope = trial.suggest_categorical(
-            "direction_scope", ["global", "per layer"]
-        )
-
-        last_layer_index = len(model.get_layers()) - 1
-
-        # Discrimination is usually strongest slightly past the midpoint of the
-        # stack. Always sampled (even for "per layer") because multivariate TPE
-        # does not support conditional parameters.
-        direction_index = trial.suggest_float(
-            "direction_index", 0.4 * last_layer_index, 0.9 * last_layer_index
-        )
-
-        if direction_scope == "per layer":
-            direction_index = None
-
-        parameters = {}
-        for component in model.get_abliterable_components():
-            # MLP gets a negative lower bound (clamped to 0) so the optimizer can
-            # fully disable it: ablating the MLP often hurts more than it helps.
-            max_weight_lower_bound = -0.25 if component == "mlp.down_proj" else 0.8
-            max_weight = max(
-                0.0,
-                trial.suggest_float(
-                    f"{component}.max_weight", max_weight_lower_bound, 1.5
-                ),
-            )
-            max_weight_position = trial.suggest_float(
-                f"{component}.max_weight_position",
-                0.6 * last_layer_index,
-                1.0 * last_layer_index,
-            )
-            # min_weight sampled as a fraction of max_weight (TPE has no
-            # variable-range params), then scaled below.
-            min_weight = trial.suggest_float(f"{component}.min_weight", 0.0, 1.0)
-            min_weight_distance = trial.suggest_float(
-                f"{component}.min_weight_distance",
-                1.0,
-                max(0.6 * last_layer_index, 1.0),
-            )
-
-            parameters[component] = AbliterationParameters(
-                max_weight=max_weight,
-                max_weight_position=max_weight_position,
-                min_weight=(min_weight * max_weight),
-                min_weight_distance=min_weight_distance,
-            )
-
-        trial.set_user_attr("direction_index", direction_index)
-        trial.set_user_attr("parameters", {k: asdict(v) for k, v in parameters.items()})
+        parameters = modifier.suggest_parameters(ctx, trial)
+        trial.set_user_attr("parameters", parameters.to_dict())
 
         print(f"Running trial {trial_index} of {settings.n_trials}...")
-        for name, value in get_trial_parameters(trial).items():
+        for name, value in modifier.render_trial_parameters(trial).items():
             print(f"  {name} = {value}")
 
-        model.reset_model()
-        model.abliterate(residual_directions, direction_index, parameters)
+        modifier.reset_model(ctx)
+        print(f"* Modifying model using {modifier_name}...")
+        modifier.modify_model(ctx, parameters)
 
         scores = evaluator.get_scores()
         objective_values = evaluator.get_objective_values(scores)
@@ -346,15 +297,10 @@ def run_abliteration(settings: Settings) -> str:
     trial = _pick_trial(sorted_trials, settings.trial_index)
 
     print(f"Restoring model from trial {trial.user_attrs['index']}...")
-    model.reset_model()
-    model.abliterate(
-        residual_directions,
-        trial.user_attrs["direction_index"],
-        {
-            k: AbliterationParameters(**v)
-            for k, v in trial.user_attrs["parameters"].items()
-        },
-    )
+    modifier.reset_model(ctx)
+    parameters = modifier.parameters_class.from_dict(
+        trial.user_attrs["parameters"])
+    modifier.modify_model(ctx, parameters)
 
     # SAVE ATOMICALLY: write to a staging directory, then rename it into
     # place. A kill/OOM mid-save used to leave a directory with a valid

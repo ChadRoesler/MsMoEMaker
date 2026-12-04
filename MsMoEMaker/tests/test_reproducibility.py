@@ -366,3 +366,82 @@ class TestTheSeedActuallySeedsSomething:
         assert "random.randint" not in src
         assert "random.sample" not in src
         assert "random.choice" not in src
+
+
+class TestRouterMixSeeding:
+    """The router mix was the ONE unseeded data path.
+
+    Everything else that generates training data draws from a seed derived
+    from config.seed (finetune.expert_seed, synth._expert_rng, both teachers),
+    which is what lets build_id predict the artifacts. train_router drew the
+    mix from the global random, so two runs of one recipe trained the gate on
+    different mixes while the fingerprint matched. _mix_rng closes the hole;
+    these pin the derivation without needing torch.
+    """
+
+    def test_the_same_config_gives_the_same_mix_draws(self):
+        from ms_moe_maker.train import router
+
+        cfg = C.build_config(_rec(), dryrun=False)
+        a, b = router._mix_rng(cfg), router._mix_rng(cfg)
+        pool = list(range(1000))
+        assert a.sample(pool, 50) == b.sample(pool, 50)
+        la, lb = list(range(40)), list(range(40))
+        a.shuffle(la)
+        b.shuffle(lb)
+        assert la == lb
+
+    def test_a_different_seed_gives_a_different_mix(self):
+        import dataclasses
+
+        from ms_moe_maker.train import router
+
+        cfg = C.build_config(_rec(), dryrun=False)
+        other = dataclasses.replace(cfg, seed=7)
+        pool = list(range(1000))
+        assert (router._mix_rng(cfg).sample(pool, 50)
+                != router._mix_rng(other).sample(pool, 50))
+
+    def test_train_router_does_not_reach_for_the_global_random(self):
+        """The module RNG is process-wide and nothing seeds it; one call
+        anywhere in the mix path un-does the whole derivation."""
+        import inspect
+
+        from ms_moe_maker.train import router
+
+        src = inspect.getsource(router.train_router)
+        assert "random.sample(" not in src
+        assert "random.shuffle(" not in src
+        assert "_mix_rng(config)" in src
+
+
+class TestManifestRoundTrip:
+    """write() serialises a field list and read() parses a `known` set - two
+    copies of the schema in one file. A field added to one and not the other
+    is silent data loss, so the round trip is pinned over every field with
+    values that cannot pass by accident."""
+
+    def test_every_field_survives_the_disk_round_trip(self, tmp_path):
+        import dataclasses
+
+        from ms_moe_maker.run import manifest as mf
+
+        m = mf.Manifest(
+            schema_version=1, recipe_id="rid", name="nm", size="0.5B",
+            base="bs", experts=["a", "b"], refusals=["r"],
+            build_id="bid", resolved={"target_steps": 400},
+            defaults_files={"~/.msmoe/defaults.yaml": "ab12"},
+            knobs={"target_steps": {"summary": "s", "derived_from": None}},
+        )
+        m.stages = [mf.Stage(id="preflight", label="Preflight",
+                             status=mf.DONE, started=1.0, ended=2.0,
+                             artifact="moe_untrained", note="n")]
+        m.finished = 3.0
+        m.ok = True
+        m.extra = {"future_key": {"nested": True}}
+        mf.write(Path(tmp_path), m)
+        back = mf.read(Path(tmp_path))
+        assert back is not None
+        assert dataclasses.asdict(back) == dataclasses.asdict(m), (
+            "a manifest field was lost on the round trip - write() and read() "
+            "each carry a copy of the schema and one of them missed it")

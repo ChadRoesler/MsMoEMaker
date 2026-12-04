@@ -7,7 +7,7 @@
 # MEASURED DIFFERENCE between the two, same three experts, same everything
 # except target_steps and max_samples:
 #
-#                          flow (150 steps)   rung (600 steps)
+#                          flow (150 tgt steps)  rung (600 tgt steps)
 #   tokens/expert                  1.23M            4.92M
 #   movement, csharp               0.628%           1.177%
 #   movement, markdown             0.665%           1.541%
@@ -19,8 +19,9 @@
 # Read that table before turning any knob in here. Four times the training
 # made the specialists measurably better AND more independent, and moved
 # routing not at all - which is what located the bottleneck in the ROUTER
-# rather than in the experts. The router got 150 optimiser steps in both runs
-# while everything around it quadrupled.
+# rather than in the experts. The router got 500 optimiser steps in both
+# runs (4000 mix rows / batch 8, one epoch) while everything around it
+# quadrupled.
 #
 # Cost on a DGX Spark at 2.56 s/step: ~26 min per expert, ~77 min of finetune,
 # plus a shard walk. Budget two to two and a half hours.

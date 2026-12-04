@@ -144,7 +144,7 @@ lower `router_mix_total`, use a richer dataset, or raise `max_samples`.
 
 A deleted or gated model. A deleted repo and an invalid token raise the same
 exception — run `hf auth whoami` first, then check the id. Mirror what you
-depend on (`mirror_bases.py`) so a deleted upstream can't end a build.
+depend on (`MsMoEMaker/tools/mirror_bases.py`) so a deleted upstream can't end a build.
 
 ## Gated model or private dataset 401/404
 

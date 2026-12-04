@@ -56,7 +56,7 @@ still works:
 | You have | Install | What runs |
 |---|---|---|
 | A recipe | `ms-moe-maker` | `init`, `validate`, `describe`, `build --plan` |
-| A finished MoE or GGUF | `ms-moe-maker` | ...and **`smoke`** |
+| A finished MoE or GGUF | `ms-moe-maker` | ...and **`export`** and **`smoke`** |
 | Specialists someone trained | `ms-moe-maker[train]` | ...and `stitch`, `router`, `eval` |
 | A box with a GPU | `ms-moe-maker[train]` | the whole build |
 
@@ -107,6 +107,15 @@ ms-moe-maker eval recipe.yaml --mode routing
 
 # Does it answer better than one expert alone?
 ms-moe-maker eval recipe.yaml --mode quality
+
+# Is any one repo eating a corpus? (exit 2 when findings exist)
+ms-moe-maker corpus recipe.yaml
+
+# Convert + smoke an already-built MoE (no ML stack needed)
+ms-moe-maker export recipe.yaml
+
+# Freeze the recipe, resolved, into a zip you can hand to someone
+ms-moe-maker bundle recipe.yaml
 ```
 
 `--plan` and `--dryrun` differ on purpose. `--plan` resolves everything and runs
@@ -477,6 +486,12 @@ why `random` is the default.
 | `router_mix_total` | 16000 (4000 dry) | Rows in the stratified mix the gate trains on. Divided by `batch × accum` and multiplied by `epochs`, this is the router's step count — the number that decides whether the MoE routes at all. |
 | `per_repo_cap` | 20 | Most files **one repository may contribute to one language**. Not a tuning knob: measured, a single enterprise codebase filled 78% of a C# corpus and the expert learned one company's house style instead of the language. |
 | `max_shards` | 80 | How many corpus shards the scan may pull before giving up, at roughly 0.57 GB each. |
+| `synth_samples` | 15000 (2000 dry) | Traces to **generate** per generated expert. A target, not a ceiling — the teacher runs until it hits it, so this knob is time. `max_samples` caps it. |
+
+One expert can also carry its own numbers: `tokens: 12_000_000` on an expert
+overrides that expert's collection budget, `source.max_shards` narrows the scan
+window for one source, and `source.examples` overrides `synth_samples` for one
+generated expert.
 
 Two things here talk to each other, and you should know it before it surprises
 you:
@@ -538,6 +553,33 @@ token forever.
 | `llama_cpp` | (search) | Path to your llama.cpp build. **Put it here, not in an env var** — this is the one path most likely to differ per box, so a recipe that can't carry it is a recipe that exports nothing on your friend's machine. |
 | `use_vllm` | false | Serve the teacher through vLLM instead of plain transformers. Much faster generation, and a second serving stack to install and keep happy. It also moves the teacher batch from 96 to 512 and is part of the build fingerprint, so preflight **fails** rather than falling back quietly — a corpus generated without it is not the corpus this `build_id` describes. |
 | `vllm_max_len` | 4096 | vLLM's context window. It is what reserves the KV cache, and it is **the real ceiling any unbounded teacher budget runs into** — ask for unbounded without raising this and you have asked for less room than you think. |
+
+#### `abliterate:` — decensor the base first
+
+Runs the vendored [Heretic](https://github.com/p-e-w/heretic) core (AGPL-3.0)
+on the resolved base model and points the build at the decensored result, so
+every specialist LoRA-trains from it. Off by default.
+
+```yaml
+abliterate: true   # on with defaults: 200 Optuna trials, merge export
+```
+
+| Knob | Default | What it does |
+|---|---|---|
+| `n_trials` | 200 | How many candidate decensorings the search tries before one is picked. The whole cost of the stage lives here - a 0.5B run is 20-30 minutes on one card. |
+| `seed` | random | Fixes the search's random draws so the same recipe picks the same decensoring twice. Unset means a fresh study every run. |
+| `quantization` | none | Loads the base at 4-bit (`bnb_4bit`) during the search so it fits in less VRAM, at some cost to what the search can measure. Needs bitsandbytes installed. |
+| `trial_index` | first | Which of the search's best candidates to keep. Unset takes the first; an index past the end is clamped rather than raised, because the study has already been paid for by then. |
+| `checkpoint_action` | continue | What happens to a study that was interrupted. `continue` picks up the trials already paid for; `restart` throws them away and searches again. |
+| `export` | merge | What the stage writes. `merge` saves a whole decensored model the specialists train from; `adapter` saves only the difference, which is smaller but has to be applied by whatever loads it. |
+| `modifier` | abliteration | `abliteration` \| `ara`. Which Heretic modifier the study searches. ARA (Arbitrary-Rank Ablation) is upstream Heretic 2.x's default and steers module outputs directly with L-BFGS; this pipeline keeps ablation as the default because every measured gauntlet number is ablation-shaped. |
+
+The stage is `abliterate.base`, slotted between preflight and the corpus:
+`preflight → abliterate.base → data.corpus → …`. The decensored base lands at
+`{output_root}/abliterated_base`, and the Optuna journal (resume state) at
+`{output_root}/abliterate_checkpoints/`. It is a base-level decensor, not a
+finished-model garnish — the refusal direction is removed before any
+specialist trains, so the stitched MoE inherits it too.
 
 #### `smoke:` and `roots:` — the small print
 
@@ -638,6 +680,21 @@ tools_expert:
 Anything you set wins over the default; `kind` is always `synth`. If an expert
 of that name already exists in your `experts:` list, it is used as the tools
 expert rather than duplicated.
+
+**`reasoning_expert:`** is the same on-ramp for a specialist whose whole job is
+the *register of deliberation* — it trains on reasoning traces drawn across
+every other expert's domain, so the gate has somewhere to send "let me think"
+traffic that does not belong to any one subject:
+
+```yaml
+reasoning_expert: true            # or a mapping: { name: deliberation, teacher: ... }
+```
+
+Same rules as `tools_expert:` — `true` uses the box's defaults, a mapping
+overrides key by key, and an expert of that name already on the list is used
+rather than duplicated. The two injected experts must not share a name:
+`validate` refuses that, because one expert with two jobs silently collapses
+into whichever generator ran last.
 
 ### Reasoning bases, and forcing reasoning in
 
@@ -749,14 +806,18 @@ lose an evening.
 
 ## The pipeline
 
-A recipe flows through six stages:
+A recipe flows through these stages — `preflight` always first, the rest as the
+recipe asks for them:
 
-1. **data.corpus** — Collect expert corpora (stack scan, HF download, local files)
-2. **data.synth** — Generate synthetic traces (if `kind: synth` experts)
-3. **finetune.*{expert}*** — LoRA specialist training (one stage per expert)
-4. **stitch** — Assemble the MoE skeleton from specialist checkpoints
-5. **router** — Train the router gate weights (stratified expert mix)
-6. **export.gguf** — Export GGUF and smoke-test it
+1. **preflight** — the cheap questions, asked before anything expensive starts
+2. **abliterate.base** — decensor the base (only when `abliterate:` is on)
+3. **data.corpus** — collect expert corpora (stack scan, HF download, local files)
+4. **data.synth** — generate synthetic traces (if `kind: synth` experts)
+5. **finetune.{expert}** — LoRA specialist training (one stage per expert)
+6. **gate.experts** — are the specialists different and routable? (multi-expert builds)
+7. **stitch** — assemble the MoE skeleton from specialist checkpoints
+8. **router** — train the router gate weights (stratified expert mix)
+9. **export.gguf** — export GGUF and smoke-test it
 
 The pipeline is fully modular. Each stage is an independent Python module. The
 orchestrator (`builder.py`) runs them in order, reports progress via a callback,
@@ -857,12 +918,20 @@ which you can implement in any language you like.
 | `MSMOE_TIER` | Hardware tier (nano/xavier/spark) |
 | `MSMOE_LORA_R` | LoRA rank (integer) |
 | `HF_HOME` | HuggingFace cache location |
+| `HF_TOKEN` | Hugging Face token (also read from a `.env` next to the recipe) |
 | `MSMOE_DRYRUN=1` | Smallest rung (same as `--dryrun`) |
 | `MSMOE_BASE_MODEL` | Hard-code the base model instead of auto |
 | `MSMOE_LLAMA_CPP` | Path to llama.cpp |
+| `MSMOE_TARGET_STEPS` | Per-specialist step count — **beats the recipe only with `--env-wins`** |
+| `MSMOE_LOAD_IN_4BIT` | 4-bit training when the recipe is silent — **beats an explicit recipe only with `--env-wins`** |
+| `MSMOE_DIRECT_LOAD=1` | Router loads the skeleton via mmap streaming (lower peak memory) |
+| `MSMOE_ROUTER_4BIT=1` | Frozen router experts in nf4 (~28 GB), gate stays fp32 |
 
 The `MSMOE_*` names are inherited from the script this tool was carved out of
-and are still read for compatibility. New levers get `MSMOE_*`.
+and are still read for compatibility. New levers get `MSMOE_*`. The ladder is
+**CLI flag > recipe > env** — a recipe is a document you hand to someone else,
+so an exported variable never silently rebuilds it at different settings;
+`--env-wins` is the deliberate way to let the environment beat the recipe.
 
 ## Supported base models
 

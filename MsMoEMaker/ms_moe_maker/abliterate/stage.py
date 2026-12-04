@@ -69,6 +69,13 @@ def abliterate_base(config) -> str:
         "quantization": config.abliterate_quantization,
         "study_checkpoint_dir": checkpoint_dir,
     }
+    # THE MODIFIER CHOICE. Default (abliteration) needs no payload key - the
+    # Settings default is the Abliteration plugin. ARA is explicit: the
+    # recipe opted in, so the payload overrides the modifiers list.
+    if getattr(config, "abliterate_modifier", "abliteration") == "ara":
+        payload["modifiers"] = [
+            {"plugin": "ms_moe_maker.abliterate.heretic.modifiers.ara.ARA"}
+        ]
     with open(settings_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
 

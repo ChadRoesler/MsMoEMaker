@@ -6,7 +6,7 @@
 # The only thing turned down is the volume.
 #
 # What it exercises, in order:
-#   preflight -> data.corpus -> finetune x2 -> stitch -> router -> export.gguf
+#   preflight -> data.corpus -> finetune x3 -> stitch -> router -> export.gguf
 #
 # and then, separately:
 #   ms-moe-maker eval  recipe.flow-0.5B.yaml --mode routing

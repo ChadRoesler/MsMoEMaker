@@ -40,12 +40,30 @@ def router_is_done(config) -> bool:
     return st.weights_present(d)
 
 
-def train_router(config, final_dir: str, safe_names: List[str],
+def _mix_rng(config) -> "random.Random":
+    """The seeded RNG the router mix draws from.
+
+    THE ONE UNSEEDED DATA PATH. Everything else that generates training data -
+    finetune.expert_seed, synth._expert_rng, both teachers - draws from a seed
+    derived from config.seed, which is what lets build_id predict the
+    artifacts. The mix used the global random, so two runs of one recipe
+    trained the gate on different mixes while the fingerprint matched. A
+    string seed is stable across interpreters, the same way expert_seed's
+    sha256 derivation is.
+    """
+    return random.Random(f"router:{config.seed}")
+
+
+def train_router(config, safe_names: List[str],
                  expert_corpus_paths: Dict[str, str]) -> str:
     """Train the MoE router on a stratified mix of expert corpora.
 
     The specialists are loaded frozen. Only the router gate weights train.
     Saves to OUTPUT_ROOT/moe_trained.
+
+    `final_dir` used to be a parameter and was never read: the load and the
+    save both resolve through config.output_root + the stage artifacts, so the
+    argument was dead furniture that looked like a choice.
 
     `expert_corpus_paths` maps expert name -> the JSONL CORPUS FILE that expert
     was trained on. It was called `expert_paths`, and the builder passed
@@ -71,6 +89,12 @@ def train_router(config, final_dir: str, safe_names: List[str],
             f"train_router needs the JSONL CORPUS each expert trained on, but "
             f"got directories: {wrong}. That is almost always specialist_dirs "
             f"(the model checkpoints) passed where the corpus paths belong.")
+
+    # SEED THE MIX before anything draws. Placed here - after the free
+    # argument checks, before the expensive imports - because it is the first
+    # thing the mix arithmetic below touches, and it must never be the global
+    # random.
+    rng = _mix_rng(config)
 
     import torch
 
@@ -221,8 +245,8 @@ def train_router(config, final_dir: str, safe_names: List[str],
     # Build mixed dataset
     mixed = []
     for n in pools:
-        mixed.extend({"text": t, "src": n} for t in random.sample(pools[n], take[n]))
-    random.shuffle(mixed)
+        mixed.extend({"text": t, "src": n} for t in rng.sample(pools[n], take[n]))
+    rng.shuffle(mixed)
 
     print(f"   router mix ({len(mixed)} rows, target {config.router_mix_total}):")
     for n in sorted(take, key=lambda k: -take[k]):
@@ -242,6 +266,12 @@ def train_router(config, final_dir: str, safe_names: List[str],
     dataset = load_dataset("json", data_files=mixed_path, split="train")
 
     # Format
+    # ONE EOS, NOT TWO - the same port finetune.py carries, and the same bug:
+    # a Qwen template closes the assistant turn itself, so `+ eos_token`
+    # doubled the stop token in every router training row. _finish is the one
+    # copy of the check, from the generator side.
+    from ..data.synth import _finish
+
     def format_fn(ex):
         if (ex["src"] == config.tools_expert_name
                 or ex["src"] in config.reasoning_experts):
@@ -249,10 +279,12 @@ def train_router(config, final_dir: str, safe_names: List[str],
         lang = ex["src"]
         from ..config.pipeline import DISPLAY_LANG
         display = DISPLAY_LANG.get(lang, lang)
-        prompt = _make_code_prompt(lang, display, config.code_prompt_unnamed_fraction)
+        prompt = _make_code_prompt(lang, display, config.code_prompt_unnamed_fraction,
+                                   rnd=rng)
         msgs = [{"role": "user", "content": prompt},
                 {"role": "assistant", "content": ex["text"]}]
-        return tokenizer.apply_chat_template(msgs, tokenize=False) + tokenizer.eos_token
+        return _finish(tokenizer.apply_chat_template(msgs, tokenize=False),
+                       tokenizer)
 
     dataset = dataset.map(
         lambda x: {"text": format_fn(x)},

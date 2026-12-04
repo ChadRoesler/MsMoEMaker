@@ -65,6 +65,12 @@ def translate(recipe: Any, force: bool = False,
             tr.env["PYTORCH_CUDA_ALLOC_CONF"] = rt.alloc_conf
             agree("runtime.alloc_conf", rt.alloc_conf)
         if getattr(rt, "load_in_4bit", False):
+            # WRITTEN UNCONDITIONALLY, and the reason is the ladder: the
+            # recipe wins. The env var is transport to the legacy --pipeline
+            # child, not an override channel - an ambient export must not
+            # silently beat the document the recipe's author wrote. Whoever
+            # wants env-over-recipe says so with --env-wins, which folds the
+            # env into the recipe BEFORE translate ever sees it.
             tr.env["MSMOE_LOAD_IN_4BIT"] = "1"
             agree("runtime.load_in_4bit", True)
         if getattr(rt, "direct_load", False):
@@ -87,6 +93,11 @@ def translate(recipe: Any, force: bool = False,
                 f"stitch and router stages assume float16 weights")
 
     if bud is not None and getattr(bud, "target_steps", None):
+        # WRITTEN UNCONDITIONALLY, same ladder as load_in_4bit above: the
+        # recipe wins, the env var is transport to the legacy child, and
+        # --env-wins is the deliberate way to make the environment beat the
+        # recipe. (It folds the env into the recipe first, so the value that
+        # arrives here is already the winner's.)
         tr.env["MSMOE_TARGET_STEPS"] = str(bud.target_steps)
         agree("budget.target_steps", bud.target_steps)
 

@@ -1,6 +1,6 @@
 """What every field in a run's fingerprint MEANS, in words a person can read.
 
-`build_fingerprint` emits 75 resolved values, and a viewer (seren-theatre's
+`build_fingerprint` emits every resolved value, and a viewer (seren-theatre's
 playbill) renders them off the manifest as a table. `collect_token_target
 29491200` is a true row and an unreadable one: nobody typed that number, and
 nothing on the page says where it came from.
@@ -139,6 +139,12 @@ KNOBS: Dict[str, Knob] = {
         "specialists train from; adapter saves only the difference, which is "
         "smaller but has to be applied by whatever loads it.",
         readme="abliterate.export"),
+    "abliterate_modifier": Knob(
+        "Which decensoring method the abliterate stage searches: the classic "
+        "direction-projection ablation, or ARA (Arbitrary-Rank Ablation), "
+        "upstream Heretic 2.x's default. This pipeline keeps ablation as the "
+        "default because every measured number is ablation-shaped.",
+        recipe="abliterate.modifier"),
 
     # ── reasoning ─────────────────────────────────────────────────────────
     "reasoning": Knob(

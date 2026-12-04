@@ -49,6 +49,73 @@ class TestBuildAbliterate:
         assert any("abliterate.bogus" in w for w in warns)
 
 
+# ── the modifier choice (jammed in from upstream v2) ─────────────────────────
+
+class TestTheModifierChoice:
+    def test_the_default_is_abliteration(self):
+        """ARA is upstream's default; THIS pipeline's default stays put -
+        every measured gauntlet number is ablation-shaped."""
+        rec, _ = parse({**BASE, "abliterate": {"enabled": True}})
+        assert rec.abliterate.modifier == "abliteration"
+
+    def test_ara_is_accepted(self):
+        rec, _ = parse({**BASE, "abliterate": {"enabled": True,
+                                               "modifier": "ara"}})
+        errs, _ = validate(rec)
+        assert not any("abliterate.modifier" in e for e in errs), errs
+
+    def test_a_typoed_modifier_is_refused(self):
+        """A typo here would silently run the WRONG decensoring method - the
+        whole study's worth of GPU time on the wrong objective."""
+        rec, _ = parse({**BASE, "abliterate": {"enabled": True,
+                                               "modifier": "soma"}})
+        errs, _ = validate(rec)
+        assert any("abliterate.modifier must be abliteration | ara" in e
+                   for e in errs), errs
+
+
+class TestTheStagePayloadCarriesTheModifier:
+    def _run(self, tmp_path, monkeypatch, modifier="abliteration"):
+        import types
+
+        from ms_moe_maker.abliterate import stage as stage_mod
+
+        cfg = types.SimpleNamespace(
+            base="some/model",
+            output_root=str(tmp_path),
+            force=True,
+            abliterate_export="merge",
+            abliterate_checkpoint_action="continue",
+            abliterate_trial_index=None,
+            abliterate_n_trials=5,
+            abliterate_seed=1,
+            abliterate_quantization="none",
+            abliterate_modifier=modifier,
+        )
+        runs = []
+        monkeypatch.setattr(
+            stage_mod.subprocess, "run",
+            lambda cmd: runs.append(cmd) or types.SimpleNamespace(returncode=0))
+        out = stage_mod.abliterate_base(cfg)
+        assert out == stage_mod.abliterate_dir(cfg)
+        import json
+        payload = json.loads(
+            (tmp_path / "abliterate_checkpoints" / "settings.json")
+            .read_text(encoding="utf-8"))
+        return payload
+
+    def test_the_default_payload_names_no_modifier(self, tmp_path, monkeypatch):
+        """The Settings default IS the Abliteration plugin - no key needed,
+        which also keeps older settings.json files meaningful."""
+        payload = self._run(tmp_path, monkeypatch)
+        assert "modifiers" not in payload
+
+    def test_ara_overrides_the_modifiers_list(self, tmp_path, monkeypatch):
+        payload = self._run(tmp_path, monkeypatch, modifier="ara")
+        assert payload["modifiers"] == [
+            {"plugin": "ms_moe_maker.abliterate.heretic.modifiers.ara.ARA"}]
+
+
 class TestParse:
     def test_absent_is_disabled(self):
         rec, _ = parse(dict(BASE))

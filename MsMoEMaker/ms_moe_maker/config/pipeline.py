@@ -64,7 +64,13 @@ from .reasoning import ReasoningStyle, ReasoningFamily  # noqa: F401  (re-export
 
 
 def reasoning_table(recipe=None):
-    """(styles, families) for this box. Warnings are surfaced by recipe.load."""
+    """(styles, families) for this box. Warnings are surfaced by recipe.load.
+
+    `recipe` is accepted for signature symmetry with the lookups beside it and
+    deliberately ignored: reasoning.load reads the box's own files, not the
+    recipe's resolved defaults. Callers pass it so a future per-recipe table
+    has a place to come from without every call site being edited.
+    """
     styles, families, _ = _reasoning.load()
     return styles, families
 
@@ -527,7 +533,7 @@ MODEL_SIZES: Dict[str, Tuple[str, str]] = {
     # general to keep it gives up the point to keep the garnish.
     #
     # Want different weights? `models:` in ~/.msmoe/defaults.yaml overrides any
-    # of these per box, including local paths - see mirror_bases.py, which
+    # of these per box, including local paths - see tools/mirror_bases.py, which
     # mirrors whatever you depend on and prints the block for you. That is the
     # actual fix for "somebody deleted my base model".
     "0.5B": ("Qwen/Qwen2.5-Coder-0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct"),
@@ -637,6 +643,9 @@ class PipelineConfig:
     abliterate_trial_index: Optional[int] = None
     abliterate_checkpoint_action: str = "continue"
     abliterate_export: str = "merge"
+    # Which Heretic modifier runs: abliteration (the classic direction
+    # projection) or ara (Arbitrary-Rank Ablation, upstream 2.x's default).
+    abliterate_modifier: str = "abliteration"
     # Whether the base is a reasoning model (thinking trace before answers).
     # Resolved once from base_kind (see is_reasoning_base); downstream prompt /
     # eval handling keys off this rather than sniffing the id again.
@@ -853,12 +862,15 @@ def resolve_roots(size: str, dryrun: bool,
     """
     asked_data = (getattr(roots, "data", "") or "").strip() if roots else ""
     asked_out = (getattr(roots, "output", "") or "").strip() if roots else ""
+    # replace, NOT format: a literal `{` or `}` in a path is a real path, and
+    # str.format raises KeyError on it. Only the one placeholder this module
+    # owns gets substituted; everything else passes through untouched.
     if asked_data:
-        data_root = asked_data.format(size=size)
+        data_root = asked_data.replace("{size}", size)
     else:
         data_root = "msmoe_data"
     if asked_out:
-        output_root = asked_out.format(size=size)
+        output_root = asked_out.replace("{size}", size)
     elif dryrun:
         output_root = f"msmoe_dryrun_{size}"
     else:
@@ -889,7 +901,11 @@ def _resolve_base(recipe, size: str) -> Tuple[str, str]:
         if _reasoning.style_for_base(base, getattr(recipe, "base_kind", "auto"),
                                      styles, families):
             return base, base
-        if "abliterated" in base or "Instruct" in base:
+        # CASE-INSENSITIVE, matching recipe.validate's substitution warning.
+        # The two checks once disagreed on case - "Instruct" here, "instruct"
+        # also accepted there - so a lowercase-instruct id was substituted in
+        # silence, without the warning that promises to say so.
+        if "abliterated" in base.lower() or "instruct" in base.lower():
             base_model = base
         else:
             base_model = ablated if ablated else base
@@ -1048,6 +1064,17 @@ def build_config(recipe, force: bool = False,
     """
     dryrun = resolve_dryrun(dryrun)
 
+    # THE PRECEDENCE LADDER, AND WHERE IT IS KEPT. New knobs follow
+    # CLI flag > recipe > env: cli/build._apply_cli_overrides folds both
+    # deliberate sources into the recipe BEFORE this function runs, so the
+    # env reads below are fill-ins for a silent recipe, never silent
+    # overrides of an explicit one (--env-wins is the deliberate way to
+    # make the environment beat the recipe for the two knobs it covers).
+    # The legacy MSMOE_* readers keep their historical order - some
+    # env-first, some recipe-first - because changing one silently changes
+    # what existing boxes build. Extending --env-wins to the rest is a
+    # migration, not a one-line fix.
+
     tier_name = resolve_tier(recipe)
 
     # Size — auto-resolve from tier or recipe
@@ -1098,6 +1125,15 @@ def build_config(recipe, force: bool = False,
     # Compute budgets from steps
     b = recipe.budget
     tokens_per_step = b.max_seq_length * b.per_device_batch * b.grad_accum
+    # THE RECIPE WINS, ALWAYS. MSMOE_TARGET_STEPS is transport to the legacy
+    # --pipeline child, not an override channel: levers.translate writes the
+    # recipe's own number into it, and a person who wants the environment to
+    # beat the recipe says so with --env-wins, which folds the env value into
+    # the recipe BEFORE it ever reaches this line. Reading the env here would
+    # let an ambient export silently rebuild a recipe at different settings
+    # than its author wrote - the exact machine-dependence the defaults layer
+    # exists to kill. (cli/build._apply_cli_overrides is the same ladder's
+    # top rung.)
     target_steps = recipe.budget.target_steps
     expert_token_budget = target_steps * tokens_per_step
     # `b.warmup_floor`, not a literal 10. The field has existed on Budget
@@ -1226,7 +1262,14 @@ def build_config(recipe, force: bool = False,
     # had already paid for the expensive part. The export quant must not
     # decide the training precision - the recipe's explicit answer is the
     # only answer.
-    load_4bit = bool(recipe.runtime.load_in_4bit)
+    #
+    # THE ENV HALF OF THE SAME LADDER. The recipe's explicit answer (True or
+    # False) beats the environment; only a SILENT recipe (None) falls back to
+    # it. A person who wants the env to beat an explicit recipe says so with
+    # --env-wins, which folds the env into the recipe first.
+    load_4bit = (bool(recipe.runtime.load_in_4bit)
+                 if recipe.runtime.load_in_4bit is not None
+                 else _env_bool("MSMOE_LOAD_IN_4BIT", False))
 
     # Unsoth / vLLM
     use_unsloth = _env_bool("MSMOE_UNSLOTH", False)
@@ -1294,7 +1337,7 @@ def build_config(recipe, force: bool = False,
     hf_home_override = os.environ.get("HF_HOME", "")
     if not hf_home_override:
         out_tpl = recipe.roots.output or f"{{size}}/train"
-        out_tpl = out_tpl.format(size=size) if "{size}" in out_tpl else out_tpl
+        out_tpl = out_tpl.replace("{size}", size)
         hf_home_override = os.path.join(
             os.path.dirname(out_tpl) or ".", "hf_cache")
 
@@ -1312,6 +1355,7 @@ def build_config(recipe, force: bool = False,
     abl_trial = getattr(_abl, "trial_index", None)
     abl_ckpt = getattr(_abl, "checkpoint_action", "continue") or "continue"
     abl_export = getattr(_abl, "export", "merge") or "merge"
+    abl_modifier = recipe.abliterate.modifier or "abliteration"
 
     # Teacher generation ceilings, pulled from the recipe (-1 = default,
     # 0 = unbounded and _knob passes it through because its sentinel test is
@@ -1357,6 +1401,7 @@ def build_config(recipe, force: bool = False,
         abliterate_trial_index=abl_trial,
         abliterate_checkpoint_action=abl_ckpt,
         abliterate_export=abl_export,
+        abliterate_modifier=abl_modifier,
         reasoning=is_reasoning_base(recipe, base_model),
         reasoning_type=_run_style[0],
         reasoning_open=_run_style[1].open if _run_style[1] else "",

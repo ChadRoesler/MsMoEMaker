@@ -131,6 +131,13 @@ def resolve_only(requested: Optional[Sequence[str]],
     return tuple(names), tuple(unknown)
 
 
+def _corpus_all_present(expected: set, present: set) -> bool:
+    """SKIPPED only when every corpus the stage was expected to collect was
+    already on disk. An all-generated build has nothing expected and reports
+    DONE - the stage ran, it just had nothing to do."""
+    return bool(expected) and expected <= present
+
+
 def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
                  callback: Optional[StageCallback] = None,
                  only: Sequence[str] = ()) -> BuildResult:
@@ -293,10 +300,18 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
         if getattr(e, "tokens", None):
             _token_budgets[e.name] = int(e.tokens)
 
+    # A RESUME MUST READ AS A RESUME. The subprocess path maps the legacy
+    # "[skip] code datasets already built" onto data.corpus SKIPPED; this
+    # path always painted DONE, even when every corpus was reused from disk.
+    # The collector fills `present` from its own skip branches - the same
+    # answer its floor logic gives - and the stage status below is derived
+    # from that, not from a parallel existence check.
+    _present: set = set()
     code_paths = data_mod.collect_corpus(config, languages=expert_names,
                                          sources=_sources, callback=cb.stage,
                                          token_budgets=_token_budgets,
-                                         shard_caps=_shard_caps)
+                                         shard_caps=_shard_caps,
+                                         present=_present)
 
     if not code_paths:
         result.failed_stage = stages.DATA_CORPUS
@@ -329,8 +344,13 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
         cb.stage(stages.DATA_CORPUS, "failed", result.message)
         return result
 
-    cb.stage(stages.DATA_CORPUS, mf.DONE,
-             f"collected {len(code_paths)} corpora")
+    _expected = {cfg_module.safe_name(n) for n in expert_names
+                 if n not in _generated_names}
+    _all_present = _corpus_all_present(_expected, _present)
+    cb.stage(stages.DATA_CORPUS,
+             mf.SKIPPED if _all_present else mf.DONE,
+             ("all corpora already on disk"
+              if _all_present else f"collected {len(code_paths)} corpora"))
     result.stages_completed.append(stages.DATA_CORPUS)
     result.artifacts[stages.DATA_CORPUS] = ", ".join(code_paths.values())
 
@@ -452,7 +472,7 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
                     + list(synth_paths.values())
                     + list(reasoning_paths.values()))
         if produced:
-            cb.stage(stages.DATA_SYNTH, "done",
+            cb.stage(stages.DATA_SYNTH, mf.DONE,
                      f"synthetic corpora → {', '.join(produced)}")
             result.stages_completed.append(stages.DATA_SYNTH)
             result.artifacts[stages.DATA_SYNTH] = ", ".join(produced)
@@ -661,25 +681,25 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
 
             result.artifacts[stages.GATE_EXPERTS] = gate.status
             if gate.findings:
-                cb.stage(stages.GATE_EXPERTS, "done",
+                cb.stage(stages.GATE_EXPERTS, mf.DONE,
                          f"{len(gate.findings)} finding(s) - see the report; "
                          f"building anyway")
             elif gate.status == experts_mod.UNMEASURABLE:
                 # EVERY block failed to measure: "experts look routable" would
                 # be the module's own docstring failure - a check that
                 # vanished reading as one that passed.
-                cb.stage(stages.GATE_EXPERTS, "skipped",
+                cb.stage(stages.GATE_EXPERTS, mf.SKIPPED,
                          f"gate unmeasurable: {', '.join(gate.unmeasured)}")
             else:
-                cb.stage(stages.GATE_EXPERTS, "done", "experts look routable")
+                cb.stage(stages.GATE_EXPERTS, mf.DONE, "experts look routable")
         except Exception as exc:                      # never fail the build
             # A GATE THAT CRASHES MUST NOT TAKE THE BUILD WITH IT. It is
             # advisory by design, so its own failure is reported as "not
             # measured" - the one thing it must never do is look like a pass.
             print(f"[warn] expert gate could not run: {exc}", file=sys.stderr)
-            cb.stage(stages.GATE_EXPERTS, "skipped", f"gate error: {exc}")
+            cb.stage(stages.GATE_EXPERTS, mf.SKIPPED, f"gate error: {exc}")
     elif len(specialist_dirs) >= 2:
-        cb.stage(stages.GATE_EXPERTS, "skipped", "gates.experts: skip")
+        cb.stage(stages.GATE_EXPERTS, mf.SKIPPED, "gates.experts: skip")
 
     # ── Stage 4: Stitch MoE ───────────────────────────────────────────────
     cb.stage(stages.STITCH, "running", "stitching MoE skeleton")
@@ -736,7 +756,7 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     # CORPORA, not specialist dirs. Passing specialist_dirs here is what made
     # a ten-minute run die on `open()` at stage 5.
     router_dir = router_mod.train_router(
-        config, moe_dir, list(specialist_dirs.keys()), expert_corpus_paths)
+        config, list(specialist_dirs.keys()), expert_corpus_paths)
     if not router_dir:
         result.failed_stage = stages.ROUTER
         result.message = "Router training failed"

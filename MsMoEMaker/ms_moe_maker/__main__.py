@@ -181,26 +181,38 @@ def _force_utf8_stdio():
             pass
 
 
-class _Tee:
-    """Write to two streams at once, flushing both."""
-    def __init__(self, primary, secondary):
-        self._a, self._b = primary, secondary
+# (The _Tee class used to live here - a two-stream writer nobody called. The
+# two-channel contract is owned by events.py: Events.say for prose, Events.emit
+# for the JSON stream. A second implementation of that question is a second
+# place for it to drift.)
 
-    def write(self, text):
-        self._a.write(text)
-        try:
-            self._b.write(text)
-            self._b.flush()
-        except (OSError, ValueError):
-            pass
-        return len(text)
 
-    def flush(self):
-        for s in (self._a, self._b):
-            try:
-                s.flush()
-            except (OSError, ValueError):
-                pass
+def _box_templates():
+    """The template names this install offers, from the registry, not a copy.
+
+    Same defensiveness as every other _box_* helper: --describe promises exit 0
+    and one line of JSON, so a registry that somehow fails to import degrades
+    to the historical list rather than taking the contract down.
+    """
+    try:
+        from .config import templates as _t
+        return sorted(_t.TEMPLATES)
+    except Exception:
+        return ["code", "dnd", "math", "culinary"]
+
+
+def _box_gates():
+    """The gate modes, from recipe.GATE_MODES rather than a hardcoded copy.
+
+    This dict used to hold the literal ["auto", "manual", "skip"] beside the
+    module that defines those words - a second source of truth, the exact
+    mistake the verbs/stages/kinds keys were merged to fix.
+    """
+    try:
+        from .config import recipe as _r
+        return list(_r.GATE_MODES)
+    except Exception:
+        return ["auto", "manual", "skip"]
 
 
 def _box_stages():
@@ -264,8 +276,8 @@ DESCRIBE = {
     **_d.DESCRIBE,
     "version": _version(),
     "kinds": _box_corpus_kinds(),
-    "gates": ["auto", "manual", "skip"],
-    "templates": ["code", "dnd", "math", "culinary"],
+    "gates": _box_gates(),
+    "templates": _box_templates(),
     # THE TIERS THIS INSTALL ACTUALLY HAS, not the ones the source ships. A box
     # can add or redefine a tier from its defaults file, and --describe is how
     # Starwright and Theatre find out what a machine offers - reporting the
@@ -405,6 +417,23 @@ def main(argv=None):
     ap.add_argument("--pipeline", dest="pipeline",
                     help="fork this legacy pipeline script instead of the "
                          "in-package builder")
+    ap.add_argument("--pipeline-timeout", dest="pipeline_timeout", type=int,
+                    default=0,
+                    help="build: kill a --pipeline child that produces no "
+                         "output for this many seconds (default: the "
+                         "manifest's stale window, 15 minutes)")
+    ap.add_argument("--target-steps", dest="target_steps", type=int, default=0,
+                    help="build: override budget.target_steps for THIS run "
+                         "(0 = the recipe's)")
+    ap.add_argument("--load-in-4bit", dest="load_in_4bit",
+                    action="store_true", default=None,
+                    help="build: force 4-bit training for this run")
+    ap.add_argument("--no-load-in-4bit", dest="load_in_4bit",
+                    action="store_false",
+                    help="build: force plain training for this run")
+    ap.add_argument("--env-wins", action="store_true",
+                    help="build: let exported MSMOE_* levers beat the recipe "
+                         "(default: the recipe wins; CLI flags beat both)")
     ap.add_argument("--python", dest="python", default=None,
                     help="interpreter that runs the pipeline (default: ours). "
                          "The trainer lives in whatever venv has torch; this "

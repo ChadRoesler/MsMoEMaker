@@ -130,6 +130,47 @@ class ScorerConfig(BaseModel):
         return value
 
 
+class ModifierConfig(BaseModel):
+    """Configuration for a modifier plugin (jammed in from upstream v2).
+
+    JSON/TOML format:
+    - { plugin = "<plugin>", instance_name = "<optional>" }
+    """
+
+    plugin: str = Field(
+        description=(
+            "Plugin to load. Either a file path with class name "
+            "(`path/to/plugin.py:ClassName`) or a fully-qualified import path "
+            "(`module.submodule.ClassName`)."
+        ),
+    )
+
+    instance_name: str | None = Field(
+        default=None,
+        description=(
+            "Optional name to distinguish multiple instances of the same plugin class. "
+            "Instance-specific settings live under `[modifier.<ClassName>_<instance_name>]`."
+        ),
+    )
+
+    @field_validator("instance_name")
+    @classmethod
+    def validate_instance_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+
+        if not value.strip():
+            raise ValueError("cannot be empty or whitespace")
+
+        if "." in value:
+            raise ValueError("'.' is not allowed")
+
+        if any(char.isspace() for char in value):
+            raise ValueError("whitespace is not allowed")
+
+        return value
+
+
 # The headless entry trimmed the interactive TUI, benchmark, upload, chat and
 # reproducibility paths out of the vendored core - the Settings fields that
 # only those paths read went with them (see abliterate.py's module docstring).
@@ -224,31 +265,37 @@ class Settings(BaseSettings):
         ),
     )
 
-    chain_of_thought_skips: list[tuple[str, str]] = Field(
+    # PORTED FROM UPSTREAM v2: renamed chain_of_thought_skips ->
+    # chain_of_thought_blocks and switched from (initializer, closed block)
+    # pairs to (initializer, finalizer) pairs - the closed-block spelling
+    # assumed a template that pre-fills the WHOLE block, while most thinking
+    # models pre-fill only the initializer and expect the response to
+    # continue inside the block.
+    chain_of_thought_blocks: list[tuple[str, str]] = Field(
         default=[
             # Most thinking models.
             (
                 "<think>",
-                "<think></think>",
+                "</think>",
             ),
             # gpt-oss.
             (
                 "<|channel|>analysis<|message|>",
-                "<|channel|>analysis<|message|><|end|><|start|>assistant<|channel|>final<|message|>",
+                "<|end|><|start|>assistant<|channel|>final<|message|>",
             ),
             # Unknown, suggested by user.
             (
                 "<thought>",
-                "<thought></thought>",
+                "</thought>",
             ),
             # Unknown, suggested by user.
             (
                 "[THINK]",
-                "[THINK][/THINK]",
+                "[/THINK]",
             ),
         ],
         description=(
-            "List of pairs of the form (cot_initializer, closed_cot_block) used to skip "
+            "List of pairs of the form (cot_initializer, cot_finalizer) used to skip "
             "the Chain-of-Thought block in responses, so that evaluation happens "
             "at the start of the actual response."
         ),
@@ -272,6 +319,24 @@ class Settings(BaseSettings):
             "List of scorer plugin configs. Each entry is an object"
             " { plugin = <plugin>, optimization = <optimization>, instance_name = <optional> }."
             " <optimization> is one of 'minimize', 'maximize', 'none' (do not optimize)."
+        ),
+    )
+
+    modifiers: list[ModifierConfig] = Field(
+        # DELIBERATELY ABLITERATION, NOT UPSTREAM'S ARA DEFAULT. Upstream 2.x
+        # made ARA the default modifier; this pipeline's recipe surface, docs
+        # and every measured gauntlet number are ablation-shaped, so the
+        # default stays put and a recipe opts into ARA explicitly
+        # (abliterate.modifier: ara -> the stage payload overrides this list).
+        default_factory=lambda: [
+            ModifierConfig(
+                plugin="ms_moe_maker.abliterate.heretic.modifiers.abliteration.Abliteration",
+            ),
+        ],
+        description=(
+            "List of modifier plugin configs. Each entry is an object "
+            "{ plugin = <plugin>, instance_name = <optional> }. "
+            "Only a single modifier is currently supported."
         ),
     )
 

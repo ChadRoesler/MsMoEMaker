@@ -24,7 +24,7 @@ REGISTERING YOUR OWN
 
 Two ways, and the second is the point:
 
-    from ms_moe_maker.corpus import register, Kind
+    from ms_moe_maker.data.corpus import register, Kind
     register(Kind(name="local", requires=("path",),
                   summary="read text files off this box"))
 
@@ -237,6 +237,12 @@ def check(kind_name: str, source) -> Tuple[List[str], List[str]]:
     forget.
     """
     errs: List[str] = []
+    # `warns` is deliberately empty today and stays in the signature: it is
+    # the channel a future kind-specific soft complaint (e.g. "this kind
+    # ignores source.glob") would flow through, and recipe.validate already
+    # threads it into the warning list. Removing it would push a later kind
+    # author into editing the caller too - the exact two-place edit this
+    # function was moved beside the registry to avoid.
     warns: List[str] = []
     kind = get(kind_name)
     if kind is None:

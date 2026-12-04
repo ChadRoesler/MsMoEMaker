@@ -54,6 +54,8 @@ train = [
 ]
 dev = [
     "pytest>=8.0",
+    "pytest-cov>=4.0",
+    "ruff>=0.4",
 ]
 
 [project.scripts]
@@ -79,6 +81,26 @@ ms_moe_maker = ["assets/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The GPU tier exists as a MARKER, not as a runner: the real training stages
+# (finetune, router train, stitch arithmetic, the vendored heretic core)
+# cannot execute without torch and a card, so their future tests get marked
+# `gpu` and everything else keeps the no-model-wheel promise. CI and plain
+# `pytest` skip them by default; run them with `pytest -m gpu` on the box
+# that has the card.
+markers = [
+    "gpu: needs torch and a GPU; skipped by default, run with `-m gpu`",
+]
+addopts = "-m 'not gpu'"
+
+[tool.ruff]
+# THE FIRST CUT IS NARROW ON PURPOSE. Only the errors that are near-certain
+# to be bugs: undefined names (the class that killed the first Spark run -
+# a name imported local to one function and read as a global in another),
+# broken __all__ exports, and redefinitions. Widen the selection once a
+# local run has paid for it; CI is the ratchet, not the wishlist.
+line-length = 120
+select = ["F821", "F822", "F823", "F63", "F7", "F82"]
+target-version = "py310"
 
 [tool.setuptools_scm]
 # .git is one level above pyproject.toml (repo root, not the MsMoEMaker subdir) -

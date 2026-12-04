@@ -446,7 +446,12 @@ def _run_syntax(generation: str, spec: Any) -> Outcome:
 
     if lang == "csharp":
         tool = _first_tool(LANG_TOOLCHAIN["csharp"])
-        out = tempfile.mktemp(suffix=".dll")
+        # mkstemp, NOT mktemp. mktemp hands back a NAME it never created, so
+        # a racer could plant a file there between the name and its use.
+        # mkstemp creates the file itself; the compiler simply overwrites it,
+        # and the name is still ours to clean up.
+        handle, out = tempfile.mkstemp(suffix=".dll")
+        os.close(handle)
         try:
             # COMPILES to an assembly and never invokes it. Compilation is not
             # execution, which is what makes this acceptable where running the

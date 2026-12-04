@@ -8,6 +8,10 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
 
   # Python deps for the MsMoEMaker package (pyproject lives in MsMoEMaker/).
   - package-ecosystem: "pip"
@@ -16,3 +20,7 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "deps"
+    open-pull-requests-limit: 5
+    groups:
+      pip-deps:
+        patterns: ["*"]

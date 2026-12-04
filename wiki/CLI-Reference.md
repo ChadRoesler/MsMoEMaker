@@ -99,6 +99,10 @@ ms-moe-maker corpus recipe.yaml
 ms-moe-maker corpus recipe.yaml --prune --per-repo-cap 10
 ```
 
+Exit codes: `0` clean, `1` recipe could not be parsed, `2` health findings
+(single-repo dominance, duplicate rows, boilerplate reuse), `3` no corpora
+on disk yet.
+
 ### `export`
 
 GGUF export + smoke for an already-built MoE. Re-runs the export stage against
@@ -144,6 +148,10 @@ See `knobs.UNPINNABLE`.
 | `--offline` | skip reachability checks (no network calls) |
 | `--pipeline PATH` | fork a legacy pipeline script instead of the in-package builder |
 | `--python PATH` | interpreter that runs the pipeline (for a separate torch venv) |
+| `--pipeline-timeout N` | kill a `--pipeline` child that produces no output for N seconds (default: the manifest's stale window, 15 minutes) |
+| `--target-steps N` | override `budget.target_steps` for THIS run (0 = the recipe's) |
+| `--load-in-4bit` / `--no-load-in-4bit` | force 4-bit training on / off for this run |
+| `--env-wins` | let exported `MSMOE_*` levers beat the recipe (default: the recipe wins; CLI flags beat both) |
 
 ## Environment
 
@@ -155,5 +163,10 @@ See `knobs.UNPINNABLE`.
 | `MSMOE_LORA_R` | LoRA rank |
 | `MSMOE_LLAMA_CPP` | path to a llama.cpp checkout |
 | `HF_HOME` | Hugging Face cache location |
+| `MSMOE_TARGET_STEPS` | transport to the legacy `--pipeline` child; beats the recipe only with `--env-wins` |
+| `MSMOE_LOAD_IN_4BIT` | fills in when the recipe is silent; beats an explicit recipe only with `--env-wins` |
+| `MSMOE_DIRECT_LOAD` | router loads the skeleton via mmap streaming (lower peak memory) |
+| `MSMOE_ROUTER_4BIT` | frozen router experts in nf4 (~28 GB), gate stays fp32 |
+| `MSMOE_SKIP_DENSE_BACKWARD` | skip the dense-layer backward pass during router training |
 
 See [Architecture](Architecture) for the stage list and the contracts.

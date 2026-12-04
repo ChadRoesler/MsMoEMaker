@@ -179,6 +179,15 @@ class EvalSidecar:
         objected to; for an unmeasurable it is WHY - "no C# compiler on PATH"
         is the sentence that turns a mysterious zero into a five-minute fix.
         """
+        # THE TYPO GUARD. A verdict outside the vocabulary used to be counted
+        # into a brand-new bucket that the MEASURED denominator never sees -
+        # so a misspelled UNMEASURABLE quietly vanished from the score. Refuse
+        # the word rather than inventing a category for it.
+        if verdict not in VERDICTS:
+            raise ValueError(
+                f"verdict {verdict!r} is not in the sidecar vocabulary "
+                f"({', '.join(VERDICTS)}). A typo here would otherwise be "
+                f"counted into a bucket the MEASURED denominator never sees.")
         if self._fh is None:
             self.open()
         self._seq += 1

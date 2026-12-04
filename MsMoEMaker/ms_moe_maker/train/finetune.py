@@ -441,6 +441,14 @@ def fine_tune_specialist(config, safe_name: str, data_path: str,
         tokenizer = AutoTokenizer.from_pretrained(
             config.base, cache_dir=config.hf_home)
 
+    # ONE EOS, NOT TWO. synth._finish was built because `apply_chat_template
+    # (...) + eos_token` doubled the stop: a Qwen template already closes the
+    # assistant turn with <|im_end|>. This path had the same append and the
+    # same doubled target - ported to the one copy of the check rather than a
+    # third implementation of it. Checked, not assumed: templates that do NOT
+    # close the final turn still get their EOS appended.
+    from ..data.synth import _finish
+
     # Format function
     def format_fn(ex):
         if (safe_name == config.tools_expert_name
@@ -457,7 +465,8 @@ def fine_tune_specialist(config, safe_name: str, data_path: str,
                                    rnd=prompt_rnd)
         msgs = [{"role": "user", "content": prompt},
                 {"role": "assistant", "content": ex["text"]}]
-        return tokenizer.apply_chat_template(msgs, tokenize=False) + tokenizer.eos_token
+        return _finish(tokenizer.apply_chat_template(msgs, tokenize=False),
+                       tokenizer)
 
     # Load dataset
     from datasets import load_dataset

@@ -43,6 +43,19 @@ ROOT_README = PKG_README.parent.parent / "README.md"
 READMES = [p for p in (PKG_README, ROOT_README) if p.is_file()]
 
 
+def test_the_two_readmes_are_one_document():
+    """Two deep narratives drift; these did - different roots defaults, a
+    missing abliterate section, diverging install tables. They are now
+    byte-identical mirrors: the package README is written, the root one is
+    copied. This test makes the drift structurally impossible instead of a
+    monthly checklist item."""
+    assert PKG_README.is_file()
+    assert ROOT_README.read_bytes() == PKG_README.read_bytes(), (
+        "the root README and the package README have diverged. Edit "
+        "MsMoEMaker/README.md and copy it to the repo root; never edit one "
+        "without the other.")
+
+
 def _rec(**extra):
     body = {"schema_version": 1, "name": "t", "size": "0.5B",
             "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},

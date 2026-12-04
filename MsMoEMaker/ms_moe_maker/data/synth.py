@@ -1,16 +1,18 @@
-"""Data collection pipeline — corpus scraping and MCP trace generation.
+"""Data pipeline — corpora in, JSONL out: scraping and teacher generation.
 
-Two jobs:
-  1. Collect per-language code corpora from HuggingFace shards (adaptive loading).
+Four jobs:
+  1. Collect corpora from HuggingFace shards, HF datasets, GitHub tarballs
+     and local files (adaptive shard loading for the stack scan).
   2. Generate tools (MCP) traces via teacher-model rejection sampling.
+  3. Generate reasoning traces (<think>…answer pairs) for reasoning experts.
+  4. Generate plain domain text for other generated (synth) experts.
 
 Each function writes a JSONL file and returns its path.  All functions are
 idempotent: they skip if the target already exists (unless force=True).
 
 The adaptive shard loader fetches one HuggingFaceCode/stack-v3-train shard at
 a time, deduplicates by content hash, and retires each language as soon as it
-has enough TOKENS (not documents).  Dedicated language sources (PowerShell,
-etc.) bypass the shard scan entirely.
+has enough TOKENS and DOCUMENTS.
 """
 from __future__ import annotations
 
@@ -69,7 +71,8 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
                    sources: Optional[Dict[str, Any]] = None,
                    callback=None,
                    token_budgets: Optional[Dict[str, int]] = None,
-                   shard_caps: Optional[Dict[str, int]] = None) -> Dict[str, str]:
+                   shard_caps: Optional[Dict[str, int]] = None,
+                   present: Optional[set] = None) -> Dict[str, str]:
     """Pull all expert corpora into DATA_ROOT/{safe_name}_code.jsonl.
 
     Accepts Source info from the recipe so each expert can use its own
@@ -79,6 +82,12 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
 
     ``callback(stage_id, status, note)`` reports progress against a REAL STAGE
     ID from `stages`, with the expert named in the note.
+
+    ``present``, when given, is a set the function fills with the safe names
+    of every corpus it SKIPPED because the file was already on disk. The
+    builder asks with it so a resume can be reported SKIPPED instead of DONE
+    - the answer comes from the skip branches themselves, not from a
+    parallel existence check that could drift from the floor logic.
 
     It used to pass the EXPERT NAME as the stage id - callback("python", ...) -
     and the manifest writer creates a stage for any id it does not recognise,
@@ -110,6 +119,8 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
             print(f"[skip] {expert_name} dataset already present at {out_path}")
             if callback:
                 callback(st.DATA_CORPUS, "running", f"{expert_name}: already present")
+            if present is not None:
+                present.add(safe)
             results[safe] = out_path
             continue
 
@@ -197,7 +208,7 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
         print(f"\nShard scan for stack sources: {stack_languages}")
         scanned = _collect_from_shards(stack_languages, config, callback,
                                        names=stack_names, caps=stack_caps,
-                                       targets=stack_targets)
+                                       targets=stack_targets, present=present)
         results.update(scanned)
 
     if remaining_languages:
@@ -227,7 +238,7 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
             # filename is what cli/_common.py and the expert gate go looking
             # for on disk.
             scanned = _collect_from_shards(normalized, config, callback,
-                                           names=name_lookup)
+                                           names=name_lookup, present=present)
             results.update(scanned)
 
     return results
@@ -243,37 +254,6 @@ def _expert_to_code_lang(expert_name: str) -> Optional[str]:
     for lang in cfg.CODE_LANGUAGES:
         if cfg.safe_name(lang) == expert_name.lower():
             return lang
-    return None
-
-
-def _collect_from_dedicated(lang: str, source: Any,
-                            config, callback=None) -> Optional[str]:
-    """Pull one language from its own corpus (HuggingFace dataset or local)."""
-    import sys
-
-    safe = cfg.safe_name(lang)
-    out_path = f"{config.data_root}/{safe}_code.jsonl"
-    if not config.force and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-        print(f"[skip] {lang} dataset already present at {out_path}")
-        return out_path
-
-    print(f"\n[{lang}] collecting from dedicated source")
-
-    if hasattr(source, 'kind') and source.kind == "local":
-        # Local files
-        return _collect_local(source.path, source.glob, out_path, config, callback, lang)
-
-    if hasattr(source, 'kind') and source.kind == "hf":
-        return _collect_hf(source.repo, source.text_field, source.split,
-                           out_path, config, callback, lang)
-
-    # Default: try to load as HF dataset
-    repo = source.get("repo", source.get("repo_id", "")) if isinstance(source, dict) else str(source)
-    if repo:
-        return _collect_hf(repo, source.get("text_field", "code"),
-                           source.get("split", "train"),
-                           out_path, config, callback, lang)
-
     return None
 
 
@@ -682,7 +662,8 @@ def _collect_from_shards(languages: List[str], config,
                          callback=None,
                          names: Optional[Dict[str, str]] = None,
                          caps: Optional[Dict[str, int]] = None,
-                         targets: Optional[Dict[str, int]] = None) -> Dict[str, str]:
+                         targets: Optional[Dict[str, int]] = None,
+                         present: Optional[set] = None) -> Dict[str, str]:
     """Adaptive shard scan — fetch stack-v3-train shards until every language is satisfied.
 
     THE LANGUAGE IS WHAT GETS SCANNED; THE EXPERT IS WHAT GETS KEYED AND FILED.
@@ -731,9 +712,13 @@ def _collect_from_shards(languages: List[str], config,
             with open(p) as fh:
                 n = sum(1 for _ in fh)
             print(f"          {l:12} {n:>7} samples  ({p})")
+        if present is not None:
+            present.update(safe_map[l] for l in languages)
         return {safe_map[l]: p for l, p in ready.items()}
     elif ready:
         print(f"   reusing {len(ready)} existing corpora; collecting the rest")
+        if present is not None:
+            present.update(safe_map[l] for l in ready)
         languages = [l for l in languages if l not in ready]
 
     repo_id = STACK_REPO

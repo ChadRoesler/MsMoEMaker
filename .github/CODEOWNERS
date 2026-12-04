@@ -3,6 +3,5 @@
 
 # Documentation owners
 /MsMoEMaker/README.md @ChadRoesler
-/MsMoEMaker/docs/ @ChadRoesler
-/MsMoEMaker/CONTRIBUTING.md @ChadRoesler
-/MsMoEMaker/SECURITY.md @ChadRoesler
+# SECURITY.md and CONTRIBUTING.md live at the repo root (where GitHub
+# auto-detects them) and fall under the default rule above.
