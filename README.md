@@ -572,6 +572,7 @@ abliterate: true   # on with defaults: 200 Optuna trials, merge export
 | `trial_index` | first | Which of the search's best candidates to keep. Unset takes the first; an index past the end is clamped rather than raised, because the study has already been paid for by then. |
 | `checkpoint_action` | continue | What happens to a study that was interrupted. `continue` picks up the trials already paid for; `restart` throws them away and searches again. |
 | `export` | merge | What the stage writes. `merge` saves a whole decensored model the specialists train from; `adapter` saves only the difference, which is smaller but has to be applied by whatever loads it. |
+| `modifier` | abliteration | `abliteration` \| `ara`. Which Heretic modifier the study searches. ARA (Arbitrary-Rank Ablation) is upstream Heretic 2.x's default and steers module outputs directly with L-BFGS; this pipeline keeps ablation as the default because every measured gauntlet number is ablation-shaped. |
 
 The stage is `abliterate.base`, slotted between preflight and the corpus:
 `preflight → abliterate.base → data.corpus → …`. The decensored base lands at

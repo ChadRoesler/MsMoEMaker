@@ -176,7 +176,7 @@ def test_source_kind_decides_the_collector_not_the_expert_name(monkeypatch):
         return out_path
 
     def fake_shards(languages, config, callback=None, names=None,
-                    caps=None, targets=None):
+                    caps=None, targets=None, present=None):
         calls["shards"].append(list(languages))
         calls["names"].append(dict(names or {}))
         from ms_moe_maker.config import pipeline as cfg_mod
@@ -265,7 +265,8 @@ def test_every_unsourced_expert_is_scanned_not_just_the_first(monkeypatch):
 
     seen = {}
 
-    def fake_shards(languages, config, callback=None, names=None):
+    def fake_shards(languages, config, callback=None, names=None,
+                    present=None):
         seen["languages"] = list(languages)
         seen["names"] = dict(names or {})
         return {n: f"stack:{l}" for l, n in (names or {}).items()}
@@ -292,7 +293,7 @@ def test_per_source_max_shards_and_token_budget_reach_the_scan(monkeypatch):
     seen = {}
 
     def fake_shards(languages, config, callback=None, names=None,
-                    caps=None, targets=None):
+                    caps=None, targets=None, present=None):
         seen["languages"] = list(languages)
         seen["caps"] = dict(caps or {})
         seen["targets"] = dict(targets or {})
