@@ -8,6 +8,8 @@ else's tool.
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from ms_moe_maker.data import corpus
@@ -211,7 +213,10 @@ def test_source_kind_decides_the_collector_not_the_expert_name(monkeypatch):
     # And it was told WHICH EXPERT each language is being scanned for.
     assert calls["names"] == [{"Python": "python", "C#": "dotnet"}]
     # And the hf result survived — it was not overwritten by a stack path.
-    assert results["powershell"] == "test_data/powershell_code.jsonl"
+    # Built with os.path.join so the separator is the platform's, like the
+    # collector's own.
+    assert results["powershell"] == os.path.join(
+        "test_data", "powershell_code.jsonl")
     # Keyed by the expert that asked, not by the language that was scanned.
     assert results["dotnet"] == "stack:C#"
     assert "csharp" not in results, (
