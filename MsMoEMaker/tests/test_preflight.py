@@ -143,6 +143,12 @@ class TestRootsHaveNoSideEffects:
         assert list(tmp_path.rglob("*.probe")) == []
 
     def test_an_unwritable_root_is_a_failure(self, tmp_path):
+        # POSIX-ONLY BY CONSTRUCTION. Windows has no geteuid, and permission
+        # bits - and therefore os.access(W_OK) - do not mean there what they
+        # mean here; chmod(0o500) cannot make a directory unwritable to its
+        # owner on that platform.
+        if os.name == "nt":
+            pytest.skip("permission bits are not a writeability test on Windows")
         if os.geteuid() == 0:
             pytest.skip("root ignores the permission bits")
         locked = tmp_path / "locked"

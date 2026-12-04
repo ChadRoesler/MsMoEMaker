@@ -669,6 +669,9 @@ class TestExplainBaseCarriesItsReceipts:
         assert why["source"] == str(table), (
             "it pointed at the packaged table for a family that came from the "
             "operator's own file - the exact hunt this exists to end")
-        assert why["style_source"].endswith("assets/reasoning.yaml"), (
+        # Path separators are a platform detail, not part of the claim; the
+        # claim is WHERE the tags came from, and that is a suffix comparison.
+        assert why["style_source"].replace("\\", "/").endswith(
+            "assets/reasoning.yaml"), (
             "the tags really did come from the packaged table; both halves "
             "should be reported honestly")
