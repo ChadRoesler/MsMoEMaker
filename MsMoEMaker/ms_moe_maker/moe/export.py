@@ -21,7 +21,7 @@ import sys
 import subprocess
 import time
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 
 # Characters that are legitimately repeated in code / llama-cli output.

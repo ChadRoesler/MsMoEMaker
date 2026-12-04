@@ -304,7 +304,12 @@ class TestTheFormerlyUnpinnableKnobsResolve:
 
     def test_nonsense_is_refused_at_validate(self):
         from ms_moe_maker.config import recipe as R
-        rec, _ = R.parse(self._rec(budget={"lr_lora": -5}))
+        rec, _ = R.parse({"schema_version": 1, "name": "t", "size": "0.5B",
+                          "budget": {"lr_lora": -5},
+                          "experts": [{"name": "a",
+                                       "source": {"kind": "hf", "repo": "o/d"}},
+                                      {"name": "b",
+                                       "source": {"kind": "hf", "repo": "o/e"}}]})
         errs, _ = R.validate(rec)
         assert any("lr_lora" in e for e in errs), errs
 

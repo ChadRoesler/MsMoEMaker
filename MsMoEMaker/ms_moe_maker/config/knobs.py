@@ -146,48 +146,6 @@ KNOBS: Dict[str, Knob] = {
         "default because every measured number is ablation-shaped.",
         recipe="abliterate.modifier"),
 
-    # ── the formerly-unpinnable knobs ──────────────────────────────────────
-    "use_unsloth": Knob(
-        "Train the specialists with unsloth kernels instead of plain "
-        "transformers+PEFT. An explicit True or False beats the environment; "
-        "silence falls to MSMOE_UNSLOTH.",
-        recipe="runtime.use_unsloth"),
-    "gradient_checkpointing": Knob(
-        "Recompute activations instead of storing them, trading speed for "
-        "VRAM. An explicit answer beats the environment; silence falls to "
-        "MSMOE_GRAD_CKPT.",
-        recipe="runtime.gradient_checkpointing"),
-    "attn_impl": Knob(
-        "The attention implementation the trainers use (sdpa, eager, ...). "
-        "Empty means the default sdpa.",
-        recipe="runtime.attn_impl"),
-    "vllm_quantization": Knob(
-        "The vLLM quantization the teacher engine loads ('' = none).",
-        recipe="runtime.vllm_quantization"),
-    "packing_strategy": Knob(
-        "How SFTTrainer packs multiple examples into one sequence. Empty "
-        "means the default wrapped.",
-        recipe="budget.packing_strategy"),
-    "target_modules": Knob(
-        "Which linear projections the LoRA adapters attach to. Empty means "
-        "the three MLP projections.",
-        recipe="budget.target_modules"),
-    "lr_lora": Knob(
-        "The LoRA learning rate. -1 means the historical default (2e-4).",
-        recipe="budget.lr_lora"),
-    "specialist_save_steps": Knob(
-        "How often a specialist checkpoints during training. -1 means the "
-        "historical default (200).",
-        recipe="budget.specialist_save_steps"),
-    "seed": Knob(
-        "The run's master seed, from which every expert and teacher seed "
-        "derives. -1 means the historical default (42).",
-        recipe="budget.seed"),
-    "chars_per_token_est": Knob(
-        "Tokens-per-character estimate used when sizing a corpus before "
-        "collection. -1 means the historical 3.2.",
-        recipe="corpus.chars_per_token_est"),
-
     # ── reasoning ─────────────────────────────────────────────────────────
     "reasoning": Knob(
         "True when the base model writes out its thinking before it answers. "
@@ -259,7 +217,8 @@ KNOBS: Dict[str, Knob] = {
     "chars_per_token_est": Knob(
         "Characters per token, used to guess how much text has been gathered "
         "without tokenising it first. A stopping estimate only - the trainer "
-        "counts the real tokens later."),
+        "counts the real tokens later.",
+        recipe="corpus.chars_per_token_est"),
     "max_shards": Knob(
         "How many corpus shards the scan may pull before giving up, at "
         "roughly 0.57 GB each.",
@@ -301,7 +260,8 @@ KNOBS: Dict[str, Knob] = {
         recipe="runtime.vllm_max_len"),
     "vllm_quantization": Knob(
         "Quantisation for the vLLM teacher, for when it will not otherwise "
-        "fit. Unset loads it at full bfloat16."),
+        "fit. Unset loads it at full bfloat16.",
+        recipe="runtime.vllm_quantization"),
     "teacher_max_new": Knob(
         "Fallback ceiling for every teacher loop that has not been given its "
         "own. Set the loop's knob instead when one of them needs a different "
@@ -374,18 +334,22 @@ KNOBS: Dict[str, Knob] = {
     "gradient_checkpointing": Knob(
         "Recomputes activations during the backward pass instead of keeping "
         "them around. Buys a lot of memory and costs a good slice of the "
-        "speed."),
+        "speed.",
+        recipe="runtime.gradient_checkpointing"),
     "packing_strategy": Knob(
         "How short training rows are packed together to fill a sequence. "
         "wrapped lets a row run on past the boundary, so no place in a batch "
-        "is spent on padding."),
+        "is spent on padding.",
+        recipe="budget.packing_strategy"),
     "target_modules": Knob(
         "Which parts of each layer the adapter is attached to. These three "
         "are the feed-forward block - the part the stitcher copies per "
-        "expert, so training anything else would not survive the stitch."),
+        "expert, so training anything else would not survive the stitch.",
+        recipe="budget.target_modules"),
     "attn_impl": Knob(
         "Which attention implementation the specialists train with. sdpa is "
-        "the one built into PyTorch, so it needs nothing installed."),
+        "the one built into PyTorch, so it needs nothing installed.",
+        recipe="runtime.attn_impl"),
     "per_device_batch": Knob(
         "Rows the GPU processes at once. Raise it until you run out of "
         "memory, then back off one.",
@@ -397,20 +361,24 @@ KNOBS: Dict[str, Knob] = {
     "lr_lora": Knob(
         "How big a correction a specialist makes each step. Too high and the "
         "adapter never settles; too low and the whole step budget barely "
-        "moves it."),
+        "moves it.",
+        recipe="budget.lr_lora"),
     "specialist_save_steps": Knob(
         "How often a specialist writes a checkpoint. More often loses less "
         "to a crash at expert four and spends more time writing; only the two "
-        "newest are kept."),
+        "newest are kept.",
+        recipe="budget.specialist_save_steps"),
     "use_unsloth": Knob(
         "Trains through Unsloth's kernels instead of plain transformers. "
         "Faster on some boxes and measured 5.5x SLOWER on a GB10, so it is "
-        "off unless asked for."),
+        "off unless asked for.",
+        recipe="runtime.use_unsloth"),
     "seed": Knob(
         "The one number every random draw in the build comes from - prompt "
         "choice, adapter initialisation, gate noise, teacher sampling. Change "
         "it and the same recipe gives a different run; keep it and two boxes "
-        "agree."),
+        "agree.",
+        recipe="budget.seed"),
 
     # ── budget ────────────────────────────────────────────────────────────
     "target_steps": Knob(
