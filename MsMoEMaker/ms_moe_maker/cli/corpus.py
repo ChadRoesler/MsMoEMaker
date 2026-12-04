@@ -22,50 +22,57 @@ def _cmd_corpus(args):
     """
     from ..data import corpus as corpus_mod
     from ..data import health as ch
+    from ..run.events import Events
 
-    rec, errs, _ = _load_recipe(args.recipe, defaults_path=getattr(args, 'defaults', None))
+    rec, errs, _ = _load_recipe(args.recipe, quiet=bool(args.json),
+                                defaults_path=getattr(args, 'defaults', None))
     if rec is None:
-        for e in (errs or [f"could not parse {args.recipe}"]):
-            print(f"  ✗ {e}")
         return 1
+
+    events = Events(enabled=bool(args.json))
+    say = events.say if args.json else print
 
     paths = _corpus_paths(rec)
     if not any(paths.values()):
-        print("No corpora on disk for this recipe. Run `build` first.")
+        say("No corpora on disk for this recipe. Run `build` first.")
+        events.done(ok=False, findings=0)
         return 3
+
+    events.started(command="corpus", recipe_id=rec.recipe_id())
 
     findings = 0
     for e in rec.experts:
         path = paths.get(e.name) or ""
         if not path:
-            print(f"\n  {e.name}: not collected yet")
+            say(f"\n  {e.name}: not collected yet")
             continue
         kind = corpus_mod.get(getattr(e.source, "kind", "")) if e.source else None
         generated = bool(getattr(kind, "generated", False))
         h = ch.inspect(path, generated=generated)
-        print()
-        print(ch.format_health(h))
+        say("")
+        say(ch.format_health(h))
         findings += len(h.findings)
 
         cap = int(getattr(args, "per_repo_cap", 0) or 20)
         if args.prune:
             out_path = path.replace(".jsonl", ".pruned.jsonl")
             pr = ch.write_pruned(path, out_path, per_repo_cap=cap)
-            print(f"      wrote {out_path}: kept {pr.keep:,}, dropped {pr.drop:,}")
+            say(f"      wrote {out_path}: kept {pr.keep:,}, dropped {pr.drop:,}")
         else:
             pr = ch.propose_prune(path, per_repo_cap=cap)
-            print(f"      --prune would keep {pr.keep:,} and drop {pr.drop:,}")
+            say(f"      --prune would keep {pr.keep:,} and drop {pr.drop:,}")
         for reason, n in pr.reasons.most_common():
-            print(f"        {n:>7,}  {reason}")
+            say(f"        {n:>7,}  {reason}")
         for u in pr.unmeasured:
-            print(f"        [?] {u}")
+            say(f"        [?] {u}")
         if not args.prune and pr.drop:
-            print(f"      (nothing written - re-run with --prune to produce "
-                  f"{path.replace('.jsonl', '.pruned.jsonl')})")
+            say(f"      (nothing written - re-run with --prune to produce "
+                f"{path.replace('.jsonl', '.pruned.jsonl')})")
 
     # FINDINGS MUST BE ABLE TO FAIL. This returned 0 either way, so `corpus`
     # could report single-repo dominance and still greenlight a CI gate - the
     # "check that reports less than it knows" failure, one verb up from the
     # health check itself. 2 matches eval's "dead experts found": measured
     # problems, not a crash; 3 stays reserved for "could not measure".
+    events.done(ok=not findings, findings=findings)
     return 0 if not findings else 2

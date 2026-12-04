@@ -239,6 +239,75 @@ class TestTheWriteOnlyLeversAreNowRead:
         tr = translate(self._rec(budget={"target_steps": 150}))
         assert tr.env.get("MSMOE_TARGET_STEPS") == "150"
 
+    def test_the_legacy_env_first_knobs_are_recipe_first_now(self, monkeypatch):
+        """MSMOE_AGENT_SAMPLES / DENSE_LAYERS / SMOKE_TIMEOUT used to win over
+        the recipe; the ladder migrated them. The recipe stands unless
+        --env-wins folded an export in first."""
+        monkeypatch.setenv("MSMOE_AGENT_SAMPLES", "4242")
+        monkeypatch.setenv("MSMOE_DENSE_LAYERS", "0,1")
+        monkeypatch.setenv("MSMOE_SMOKE_TIMEOUT", "77")
+        rec = self._rec(corpus={"synth_samples": 500},
+                        moe={"dense_layers": [2]},
+                        smoke={"timeout": 90})
+        pc = config.build_config(rec, dryrun=False)
+        assert pc.num_agent_samples == 500
+        assert pc.mlp_only_layers == [2]
+        assert pc.gguf_smoke_timeout == 90
+
+
+class TestTheFormerlyUnpinnableKnobsResolve:
+    """The ten literals/env vars that bundles could only confess about now
+    have recipe keys. -1/empty keeps the historical default, so existing
+    recipes mean exactly what they meant; a set value rides into the
+    fingerprint and a bundle can finally carry it."""
+
+    @staticmethod
+    def _rec(**extra):
+        from ms_moe_maker.config import recipe as R
+        body = {"schema_version": 1, "name": "t", "size": "0.5B",
+                "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                            {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]}
+        body.update(extra)
+        rec, _ = R.parse(body)
+        return rec
+
+    def test_defaults_keep_the_historical_values(self):
+        pc = config.build_config(self._rec(), dryrun=False)
+        assert pc.lr_lora == 2e-4
+        assert pc.specialist_save_steps == 200
+        assert pc.seed == 42
+        assert pc.attn_impl == "sdpa"
+        assert pc.packing_strategy == "wrapped"
+        assert pc.target_modules == ["gate_proj", "up_proj", "down_proj"]
+        assert pc.chars_per_token_est == 3.2
+        assert pc.use_unsloth is False
+        assert pc.gradient_checkpointing is False
+        assert pc.vllm_quantization is None
+
+    def test_set_values_ride_into_the_config(self):
+        pc = config.build_config(self._rec(
+            budget={"lr_lora": 1e-3, "specialist_save_steps": 100, "seed": 7,
+                    "packing_strategy": "full", "target_modules": ["gate_proj"]},
+            runtime={"attn_impl": "eager", "use_unsloth": True,
+                     "gradient_checkpointing": True, "vllm_quantization": "fp8"},
+            corpus={"chars_per_token_est": 4.0}), dryrun=False)
+        assert pc.lr_lora == 1e-3
+        assert pc.specialist_save_steps == 100
+        assert pc.seed == 7
+        assert pc.packing_strategy == "full"
+        assert pc.target_modules == ["gate_proj"]
+        assert pc.attn_impl == "eager"
+        assert pc.use_unsloth is True
+        assert pc.gradient_checkpointing is True
+        assert pc.vllm_quantization == "fp8"
+        assert pc.chars_per_token_est == 4.0
+
+    def test_nonsense_is_refused_at_validate(self):
+        from ms_moe_maker.config import recipe as R
+        rec, _ = R.parse(self._rec(budget={"lr_lora": -5}))
+        errs, _ = R.validate(rec)
+        assert any("lr_lora" in e for e in errs), errs
+
 
 class TestEnvBool:
     """_env_bool respects environment variables."""

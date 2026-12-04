@@ -18,6 +18,14 @@ from typing import Dict, List, Optional
 from ..config import pipeline as cfg_module
 from ..run import stages as st
 
+# ONE COPY. This used to be duplicated "to avoid an import cycle", but there
+# is no cycle: finetune imports neither router nor torch at module level (the
+# heartbeat factory exists precisely so transformers stays function-local),
+# so importing it here is free. The two copies had already drifted in their
+# seeding behaviour - the exact failure a duplicate prompt generator exists
+# to create.
+from .finetune import _make_code_prompt  # noqa: F401  (re-export for callers)
+
 
 def router_dir(config) -> str:
     return f"{config.output_root}/" + st.ARTIFACTS[st.ROUTER]
@@ -342,29 +350,3 @@ def train_router(config, safe_names: List[str],
 
     print(f"🎉 Router-trained MoE saved to {out_dir}")
     return out_dir
-
-
-def _make_code_prompt(safe_name: str, display: str,
-                      unnamed_fraction: float = 0.25,
-                      rnd=None) -> str:
-    """Same as finetune._make_code_prompt — kept here to avoid import cycle."""
-    if rnd is None:
-        import random
-        rnd = random
-
-    if rnd.random() < unnamed_fraction:
-        return rnd.choice([
-            "Write code:",
-            "Implement this.",
-            "Here is some code:",
-        ])
-
-    templates = [
-        "Write {lang}:",
-        "Write a {lang} script for this.",
-        "In {lang}, implement the following.",
-        "Give me some {lang} code.",
-        "{lang}, please:",
-        "Can you write this in {lang}?",
-    ]
-    return rnd.choice(templates).format(lang=display)

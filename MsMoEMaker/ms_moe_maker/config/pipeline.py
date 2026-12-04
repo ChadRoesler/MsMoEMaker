@@ -1064,16 +1064,15 @@ def build_config(recipe, force: bool = False,
     """
     dryrun = resolve_dryrun(dryrun)
 
-    # THE PRECEDENCE LADDER, AND WHERE IT IS KEPT. New knobs follow
-    # CLI flag > recipe > env: cli/build._apply_cli_overrides folds both
-    # deliberate sources into the recipe BEFORE this function runs, so the
-    # env reads below are fill-ins for a silent recipe, never silent
-    # overrides of an explicit one (--env-wins is the deliberate way to
-    # make the environment beat the recipe for the two knobs it covers).
-    # The legacy MSMOE_* readers keep their historical order - some
-    # env-first, some recipe-first - because changing one silently changes
-    # what existing boxes build. Extending --env-wins to the rest is a
-    # migration, not a one-line fix.
+    # THE PRECEDENCE LADDER, NOW ENFORCED. CLI flag > recipe > env:
+    # cli/build._apply_cli_overrides folds both deliberate sources into the
+    # recipe BEFORE this function runs. So the reads below are recipe-first:
+    # the env fills in only where the recipe is SILENT (a missing field or a
+    # -1 sentinel), and an export that should beat an explicit recipe arrives
+    # as the recipe's own value via --env-wins. The historical env-first
+    # readers (AGENT_SAMPLES, DENSE_LAYERS, SMOKE_TIMEOUT) were migrated to
+    # the same rule - the migration that used to be "a separate question" is
+    # the answer now.
 
     tier_name = resolve_tier(recipe)
 
@@ -1198,16 +1197,14 @@ def build_config(recipe, force: bool = False,
     #   corpus.max_samples    -> caps the run default, never raises it
     #   run default           -> 2,000 on a dryrun, 15,000 otherwise
     #
-    # MSMOE_AGENT_SAMPLES still wins over all of it, unchanged. Whether env
-    # should outrank a recipe at all is a real question and a separate one;
-    # smuggling that answer into a bug fix is how precedence rules become
-    # folklore.
+    # RECIPE FIRST, ALWAYS. MSMOE_AGENT_SAMPLES used to win over all of it,
+    # and a comment beside it called the precedence "a real question and a
+    # separate one". The question is answered now: the recipe wins, and
+    # --env-wins folds an export into the recipe BEFORE this line, so the
+    # env's answer arrives here as the recipe's own.
     _agent_asked = getattr(_corpus, "synth_samples", -1) if _corpus is not None else -1
     _agent_cap = getattr(_corpus, "max_samples", -1) if _corpus is not None else -1
-    agent_override = os.environ.get("MSMOE_AGENT_SAMPLES", "")
-    if agent_override:
-        num_agent_samples = int(agent_override)
-    elif _agent_asked is not None and _agent_asked >= 0:
+    if _agent_asked is not None and _agent_asked >= 0:
         num_agent_samples = int(_agent_asked)
     else:
         _agent_default = 2_000 if dryrun else 15_000
@@ -1271,8 +1268,11 @@ def build_config(recipe, force: bool = False,
                  if recipe.runtime.load_in_4bit is not None
                  else _env_bool("MSMOE_LOAD_IN_4BIT", False))
 
-    # Unsoth / vLLM
-    use_unsloth = _env_bool("MSMOE_UNSLOTH", False)
+    # Unsoth / vLLM. The formerly env-only toggles are recipe-first now: an
+    # explicit answer (True OR False) wins, silence falls to the environment.
+    use_unsloth = (bool(recipe.runtime.use_unsloth)
+                   if recipe.runtime.use_unsloth is not None
+                   else _env_bool("MSMOE_UNSLOTH", False))
     # RECIPE FIRST, THEN THE ENVIRONMENT, and this ordering is the whole
     # reason `runtime.use_vllm` is not decoration.
     #
@@ -1296,27 +1296,26 @@ def build_config(recipe, force: bool = False,
     # Optimiser
     optim = "adamw_8bit" if use_unsloth else "adamw_torch"
 
-    # Gradient checkpointing
-    grad_ckpt = _env_bool("MSMOE_GRAD_CKPT", False)
+    # Gradient checkpointing - recipe-first, same ladder as unsloth.
+    grad_ckpt = (bool(recipe.runtime.gradient_checkpointing)
+                 if recipe.runtime.gradient_checkpointing is not None
+                 else _env_bool("MSMOE_GRAD_CKPT", False))
 
-    # Dense layers from env or recipe
-    env_dense = os.environ.get("MSMOE_DENSE_LAYERS", "").strip()
-    if env_dense:
-        mlp_only_layers = [int(x) for x in env_dense.split(",") if x.strip()]
-    else:
-        mlp_only_layers = (
-            recipe.moe.dense_layers
-            if recipe.moe.dense_layers and recipe.moe.dense_layers != "auto"
-            else []
-        )
+    # Dense layers - recipe only. MSMOE_DENSE_LAYERS used to win; the ladder
+    # answers that question now: --env-wins folds it into the recipe first.
+    mlp_only_layers = (
+        recipe.moe.dense_layers
+        if recipe.moe.dense_layers and recipe.moe.dense_layers != "auto"
+        else []
+    )
 
     # Llama.cpp dir
     llama_cpp_dir = _resolve_llama_cpp(recipe)
 
-    # Smoke timeout — env first (legacy lever), then the recipe's smoke block.
-    smoke_timeout_str = os.environ.get("MSMOE_SMOKE_TIMEOUT", "")
-    smoke_timeout = (int(smoke_timeout_str) if smoke_timeout_str
-                     else (recipe.smoke.timeout or 300))
+    # Smoke timeout - the recipe's smoke block. MSMOE_SMOKE_TIMEOUT used to
+    # win; the ladder answers that question now: --env-wins folds it into the
+    # recipe first.
+    smoke_timeout = recipe.smoke.timeout or 300
 
     # THE SMOKE BLOCK WAS HALF DEAD. cli/smoke honoured prompt/tokens; the
     # BUILD's export smoke used literals, so a D&D MoE was asked to write a
@@ -1389,6 +1388,22 @@ def build_config(recipe, force: bool = False,
     except (TypeError, ValueError):
         teacher_answer_reserve = -1
 
+    # THE FORMERLY-UNPINNABLE KNOBS, RESOLVED. -1 / empty means the
+    # historical default stands, so every existing recipe keeps meaning
+    # exactly what it meant; a set value rides straight into the
+    # fingerprint. A bundle can finally carry these.
+    lr_lora = float(recipe.budget.lr_lora) if recipe.budget.lr_lora != -1 else 2e-4
+    specialist_save_steps = (int(recipe.budget.specialist_save_steps)
+                             if recipe.budget.specialist_save_steps != -1 else 200)
+    seed = int(recipe.budget.seed) if recipe.budget.seed != -1 else 42
+    attn_impl = recipe.runtime.attn_impl or "sdpa"
+    packing_strategy = recipe.budget.packing_strategy or "wrapped"
+    target_modules = (recipe.budget.target_modules
+                      or ["gate_proj", "up_proj", "down_proj"])
+    vllm_quantization = recipe.runtime.vllm_quantization
+    chars_per_token_est = (float(recipe.corpus.chars_per_token_est)
+                           if recipe.corpus.chars_per_token_est != -1 else 3.2)
+
     return PipelineConfig(
         name=name,
         size=size,
@@ -1416,7 +1431,7 @@ def build_config(recipe, force: bool = False,
         # Corpus
         num_code_samples=num_code_samples,
         collect_token_target=collect_token_target,
-        chars_per_token_est=3.2,
+        chars_per_token_est=chars_per_token_est,
         min_samples_per_expert=min_samples,
         max_shards=_corpus_knob("max_shards", 80, 80),
         shard_cache="shard_cache",
@@ -1441,7 +1456,7 @@ def build_config(recipe, force: bool = False,
         # test_schema_reachability can see, and it was right to complain.
         vllm_max_len=int(getattr(recipe.runtime, "vllm_max_len", 0)
                          or 4096),
-        vllm_quantization=None,
+        vllm_quantization=vllm_quantization,
         teacher_max_new=teacher_max_new,
         agent_teacher_max_new=agent_teacher_max_new,
         domain_teacher_max_new=domain_teacher_max_new,
@@ -1457,13 +1472,14 @@ def build_config(recipe, force: bool = False,
         load_in_4bit=load_4bit,
         optim=optim,
         gradient_checkpointing=grad_ckpt,
-        packing_strategy="wrapped",
-        target_modules=["gate_proj", "up_proj", "down_proj"],
-        attn_impl="sdpa",
+        packing_strategy=packing_strategy,
+        target_modules=target_modules,
+        attn_impl=attn_impl,
         per_device_batch=b.per_device_batch,
         grad_accum=b.grad_accum,
-        lr_lora=2e-4,
-        specialist_save_steps=200,
+        lr_lora=lr_lora,
+        specialist_save_steps=specialist_save_steps,
+        seed=seed,
         use_unsloth=use_unsloth,
         # Budget
         target_steps=target_steps,

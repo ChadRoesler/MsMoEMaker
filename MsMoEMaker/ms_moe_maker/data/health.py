@@ -265,6 +265,64 @@ def _distinct_repo_labels(path: str, cap: int = 2) -> int:
     return len(seen)
 
 
+class _PruneState:
+    """The three prune rules, ONE copy. The two public functions differ only
+    in what a kept row is FOR - counted in a proposal, written in a pruned
+    file - so the rules, their counters, and the constant-label guard live
+    here once instead of being two copies that drift when a fourth rule
+    arrives.
+
+    THE CONSTANT-LABEL GUARD, said once too: a cap on a label that does not
+    vary is not a cap, it is a truncation. Every hf/gh/local corpus carries
+    one constant `repo`, so the rule would keep the first per_repo_cap
+    documents and drop the rest - 20 kept out of 5,000, below every
+    min_samples floor - on a measurement that never happened. Withhold the
+    rule and report it as unmeasured.
+    """
+
+    def __init__(self, per_repo_cap: int, per_header_cap: int,
+                 n_repo_labels: int):
+        self.p = Prune()
+        self.per_repo_cap = per_repo_cap
+        self.per_header_cap = per_header_cap
+        self.n_repo_labels = n_repo_labels
+        self.seen: set = set()
+        self.repos: Counter = Counter()
+        self.headers: Counter = Counter()
+        self.saw_repo = False
+
+    def keep(self, row) -> bool:
+        text = _text(row)
+        if not text:
+            self.p.drop += 1
+            self.p.reasons["empty"] += 1
+            return False
+        digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+        if digest in self.seen:
+            self.p.drop += 1
+            self.p.reasons["exact duplicate"] += 1
+            return False
+        repo = row.get("repo") if self.n_repo_labels > 1 else None
+        if repo:
+            self.saw_repo = True
+            if self.repos[str(repo)] >= self.per_repo_cap:
+                self.p.drop += 1
+                self.p.reasons[f"over the {self.per_repo_cap}/repo cap"] += 1
+                return False
+        sig = _header_sig(text)
+        if self.headers[sig] >= self.per_header_cap:
+            self.p.drop += 1
+            self.p.reasons[f"over the {self.per_header_cap}/identical-header cap"] += 1
+            return False
+
+        self.seen.add(digest)
+        if repo:
+            self.repos[str(repo)] += 1
+        self.headers[sig] += 1
+        self.p.keep += 1
+        return True
+
+
 def propose_prune(path: str, per_repo_cap: int = 20,
                   per_header_cap: int = 20) -> Prune:
     """What WOULD be dropped, and why. Writes nothing.
@@ -279,58 +337,21 @@ def propose_prune(path: str, per_repo_cap: int = 20,
     and this says so rather than quietly pruning on the two weaker signals
     and reporting success.
     """
-    p = Prune()
-    seen: set = set()
-    repos: Counter = Counter()
-    headers: Counter = Counter()
-    saw_repo = False
-    # A CAP ON A LABEL THAT DOES NOT VARY IS NOT A CAP, IT IS A TRUNCATION.
-    # Every hf/gh/local corpus carries one constant `repo`, so this rule would
-    # keep the first per_repo_cap documents and drop the rest - 20 kept out of
-    # 5,000, below every min_samples floor - on a measurement that never
-    # happened. Withhold the rule and report it as unmeasured.
-    n_repo_labels = _distinct_repo_labels(path)
-
+    st = _PruneState(per_repo_cap, per_header_cap,
+                     _distinct_repo_labels(path))
     for row in _rows(path):
-        text = _text(row)
-        if not text:
-            p.drop += 1
-            p.reasons["empty"] += 1
-            continue
-        digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
-        if digest in seen:
-            p.drop += 1
-            p.reasons["exact duplicate"] += 1
-            continue
-        repo = row.get("repo") if n_repo_labels > 1 else None
-        if repo:
-            saw_repo = True
-            if repos[str(repo)] >= per_repo_cap:
-                p.drop += 1
-                p.reasons[f"over the {per_repo_cap}/repo cap"] += 1
-                continue
-        sig = _header_sig(text)
-        if headers[sig] >= per_header_cap:
-            p.drop += 1
-            p.reasons[f"over the {per_header_cap}/identical-header cap"] += 1
-            continue
+        st.keep(row)
 
-        seen.add(digest)
-        if repo:
-            repos[str(repo)] += 1
-        headers[sig] += 1
-        p.keep += 1
-
-    if not saw_repo:
-        p.unmeasured.append(
+    if not st.saw_repo:
+        st.p.unmeasured.append(
             "no `repo` field on these rows - the per-repo rule could not run, "
             "so repo dominance is NOT addressed by this proposal. Re-collect "
             "with a current build to get provenance stamped."
-            if not n_repo_labels else
+            if not st.n_repo_labels else
             "every row carries the same `repo` label - the per-repo rule was "
             "NOT applied, because capping a constant label only truncates the "
             "corpus. Repo dominance is unmeasured here, not fixed.")
-    return p
+    return st.p
 
 
 def write_pruned(path: str, out_path: str, per_repo_cap: int = 20,
@@ -341,57 +362,22 @@ def write_pruned(path: str, out_path: str, per_repo_cap: int = 20,
     separate flag, producing a separate file. A person should be able to read
     the proposal, disagree, and have nothing have happened.
     """
-    p = Prune()
-    seen: set = set()
-    repos: Counter = Counter()
-    headers: Counter = Counter()
-    saw_repo = False
-    # A CAP ON A LABEL THAT DOES NOT VARY IS NOT A CAP, IT IS A TRUNCATION.
-    # Every hf/gh/local corpus carries one constant `repo`, so this rule would
-    # keep the first per_repo_cap documents and drop the rest - 20 kept out of
-    # 5,000, below every min_samples floor - on a measurement that never
-    # happened. Withhold the rule and report it as unmeasured.
-    n_repo_labels = _distinct_repo_labels(path)
+    st = _PruneState(per_repo_cap, per_header_cap,
+                     _distinct_repo_labels(path))
 
     with open(out_path, "w", encoding="utf-8") as fh:
         for row in _rows(path):
-            text = _text(row)
-            if not text:
-                p.drop += 1
-                p.reasons["empty"] += 1
-                continue
-            digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
-            if digest in seen:
-                p.drop += 1
-                p.reasons["exact duplicate"] += 1
-                continue
-            repo = row.get("repo") if n_repo_labels > 1 else None
-            if repo:
-                saw_repo = True
-                if repos[str(repo)] >= per_repo_cap:
-                    p.drop += 1
-                    p.reasons[f"over the {per_repo_cap}/repo cap"] += 1
-                    continue
-            sig = _header_sig(text)
-            if headers[sig] >= per_header_cap:
-                p.drop += 1
-                p.reasons[f"over the {per_header_cap}/identical-header cap"] += 1
-                continue
-            seen.add(digest)
-            if repo:
-                repos[str(repo)] += 1
-            headers[sig] += 1
-            p.keep += 1
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            if st.keep(row):
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    if not saw_repo:
-        p.unmeasured.append(
+    if not st.saw_repo:
+        st.p.unmeasured.append(
             "no `repo` field - the per-repo rule did not run"
-            if not n_repo_labels else
+            if not st.n_repo_labels else
             "every row carries the same `repo` label - the per-repo rule did "
             "NOT run, because capping a constant label only truncates the "
             "corpus")
-    return p
+    return st.p
 
 
 def format_health(h: Health) -> str:

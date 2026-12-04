@@ -15,6 +15,22 @@ For build-path development:
 pip install -e ".[train]"
 ```
 
+### Reproducible training box
+
+The pyproject carries FLOORS (`>=`) so consumers resolve freely; the box that
+actually trains pins what it trains with. Generate the pin file and install
+against it:
+
+```bash
+pip install pip-tools
+pip-compile --extra train -o constraints-train.txt pyproject.toml
+pip install -c constraints-train.txt -e ".[train]"
+```
+
+Regenerate `constraints-train.txt` whenever pyproject deps move and commit it
+with the change. The whole Seren suite stays pip-only on purpose - uv had bad
+times on Jetson AGX Xavier - and one package manager for the tree beats two.
+
 ## Test workflow
 
 - Run full tests: `python -m pytest -q`

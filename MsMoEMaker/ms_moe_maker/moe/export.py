@@ -380,6 +380,112 @@ def _prepare_gguf_src(config, src_dir: str, cfg_dict: dict,
     return work
 
 
+class _SmokeResult:
+    """The facts of one llama-cli smoke attempt, judged. Callers turn the
+    facts into THEIR failure - the build raises with the full story, the
+    smoke verb prints a ✗ - but the judging happens once, here."""
+
+    def __init__(self):
+        self.ok = False
+        self.why = ""
+        self.gen = ""
+        self.out = ""
+        self.returncode = None
+        self.best = 0
+        self.ch = ""
+        self.hung = False
+        self.hang_partial = ""
+        self.hang_cmd: List[str] = []
+        self.cmd: List[str] = []
+
+
+def _run_smoke_once(gguf_path: str, prompt: str, tokens: int,
+                    timeout: int, degenerate_run: int,
+                    cli: str) -> _SmokeResult:
+    """The ONE llama-cli invocation: fallback flags, the stdout/stderr split,
+    timeout bytes, and the four judges. export_gguf and smoke_gguf used to
+    carry this body twice, and the copies had already drifted on the timeout
+    path. The resolver was merged before; this is the same surgery on the
+    invocation itself. Callers resolve and check `cli` first, so the
+    not-found prose stays in their voice too.
+    """
+    res = _SmokeResult()
+
+    base_cmd = [cli, "-m", gguf_path, "-p", prompt,
+                "-n", str(tokens), "-ngl", "99"]
+    stdbuf_cmd = ["stdbuf", "-oL", "-eL"] if shutil.which("stdbuf") else []
+    all_extra = [["-st"], ["--single-turn"], ["-no-cnv"], []]
+
+    for extra in all_extra:
+        try:
+            cmd = stdbuf_cmd + base_cmd + extra
+            p = subprocess.run(
+                cmd, capture_output=True, text=True,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                timeout=timeout,
+            )
+            # STDOUT IS THE GENERATION. STDERR IS THE BANNER.
+            # llama.cpp writes generated tokens to stdout and `build:`,
+            # `llama_model_loader:`, `print_info:`,
+            # `llama_perf_context_print:` to stderr. These were concatenated
+            # BEFORE the "did it emit anything" check, so the load banner
+            # alone satisfied it and the proof could not fail for any model
+            # that loads - including one that emits zero tokens. `out` stays
+            # combined for the log, because the banner is exactly the
+            # evidence you want when something breaks. `gen` is what gets
+            # judged.
+            res.gen = p.stdout or ""
+            res.out = (p.stdout or "") + (p.stderr or "")
+            low = res.out.lower()
+            bad_flag = any(s in low for s in (
+                "unrecognized", "invalid argument", "unknown argument",
+                "error while handling argument",
+            ))
+            if p.returncode == 0 or not bad_flag:
+                res.returncode = p.returncode
+                res.cmd = cmd
+                break
+            print(f"   (llama-cli rejected {' '.join(extra) or '<no flag>'}; "
+                  f"trying next)")
+        except subprocess.TimeoutExpired as e:
+            # KEEP BYTES — they contain the evidence of WHERE it stalled.
+            def _txt(v):
+                if v is None:
+                    return ""
+                return v if isinstance(v, str) else v.decode("utf-8", "replace")
+
+            res.hung = True
+            res.hang_partial = _txt(e.stdout) + _txt(e.stderr)
+            res.hang_cmd = stdbuf_cmd + base_cmd + extra
+            res.cmd = res.hang_cmd
+            return res
+
+    # THE EXIT CODE IS PART OF THE PROOF. It was once captured and only ever
+    # interpolated into a log line; GGML_ASSERT, CUDA OOM and an unsupported
+    # quant all exit non-zero with a banner-rich stderr.
+    if res.returncode is None:
+        res.why = (f"llama-cli rejected every argument form tried "
+                   f"({len(all_extra)} of them)")
+        return res
+    if res.returncode != 0:
+        res.why = f"llama-cli exited {res.returncode} without generating"
+        return res
+    # Must produce at least one alphanumeric character ON STDOUT.
+    if not any(c.isalnum() for c in res.gen):
+        res.why = ("no generated output on stdout - the model loaded and "
+                   "emitted nothing")
+        return res
+    # Degenerate run (NaN signature).
+    res.best, res.ch = _longest_char_run(res.gen)
+    if res.best >= degenerate_run:
+        res.why = (f"{res.best} identical {res.ch!r} characters in a row - "
+                   f"the NaN signature")
+        return res
+    res.ok = True
+    return res
+
+
 def export_gguf(config, final_dir: str) -> Optional[str]:
     """Convert the trained MoE to GGUF and PROVE it generates.
 
@@ -489,7 +595,7 @@ def export_gguf(config, final_dir: str) -> Optional[str]:
 
     # Find llama-cli
     cli = resolve_llama_binary(config.llama_cpp_dir, "llama-cli")
-    if not os.path.exists(cli):
+    if not cli:
         cli = shutil.which("llama-cli") or ""
     if not os.path.exists(cli):
         print("[gguf] converted, but llama-cli not found — cannot verify")
@@ -497,135 +603,64 @@ def export_gguf(config, final_dir: str) -> Optional[str]:
         print("[gguf]       && cmake --build build --config Release -j")
         return gguf_path
 
-    # Smoke test
     print("   smoke test: generating...")
+    res = _run_smoke_once(gguf_path, config.gguf_smoke_prompt,
+                          config.gguf_smoke_tokens, config.gguf_smoke_timeout,
+                          config.gguf_degenerate_run, cli)
 
-    base_cmd = [cli, "-m", gguf_path, "-p", config.gguf_smoke_prompt,
-                "-n", str(config.gguf_smoke_tokens), "-ngl", "99"]
-
-    # stdbuf forces line buffering on the binary we don't control
-    stdbuf_cmd = []
-    if shutil.which("stdbuf"):
-        stdbuf_cmd = ["stdbuf", "-oL", "-eL"]
-
-    # Try single-turn flags first, fall back gracefully
-    all_extra = [["-st"], ["--single-turn"], ["-no-cnv"], []]
-
-    out = ""
-    gen = ""
-    proc_info = None
-    for extra in all_extra:
-        try:
-            cmd = stdbuf_cmd + base_cmd + extra
-            p = subprocess.run(
-                cmd, capture_output=True, text=True,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                timeout=config.gguf_smoke_timeout,
-            )
-            # STDOUT IS THE GENERATION. STDERR IS THE BANNER.
-            # llama.cpp writes generated tokens to stdout and `build:`,
-            # `llama_model_loader:`, `print_info:`,
-            # `llama_perf_context_print:` to stderr. These were concatenated
-            # BEFORE the "did it emit anything" check, so the load banner
-            # alone satisfied it and the proof could not fail for any model
-            # that loads - including one that emits zero tokens. `out` stays
-            # combined for the log, because the banner is exactly the evidence
-            # you want when something breaks. `gen` is what gets judged.
-            gen = p.stdout or ""
-            out = (p.stdout or "") + (p.stderr or "")
-            low = out.lower()
-            bad_flag = any(s in low for s in (
-                "unrecognized", "invalid argument", "unknown argument",
-                "error while handling argument",
-            ))
-            if p.returncode == 0 or not bad_flag:
-                proc_info = {"returncode": p.returncode, "cmd": cmd}
-                break
-            print(f"   (llama-cli rejected {' '.join(extra) or '<no flag>'}; trying next)")
-        except subprocess.TimeoutExpired as e:
-            # KEEP BYTES — they contain the evidence of WHERE it stalled
-            def _txt(v):
-                if v is None:
-                    return ""
-                return v if isinstance(v, str) else v.decode("utf-8", "replace")
-
-            partial = _txt(e.stdout) + _txt(e.stderr)
-            hang_log = gguf_path + ".hang.txt"
-            with open(hang_log, "w", encoding="utf-8") as fh:
-                fh.write(f"$ {' '.join(stdbuf_cmd + base_cmd + extra)}\n"
-                         f"TIMEOUT after {config.gguf_smoke_timeout}s\n\n{partial}")
-
-            lines = [ln for ln in partial.splitlines() if ln.strip()]
-            print(f"   *** llama-cli did not finish in {config.gguf_smoke_timeout}s. "
-                  f"It emitted {len(lines)} lines before the clock ran out:")
-            for ln in lines[-25:]:
-                print("   | " + ln[:108])
-
-            if not lines:
-                print("   | (NOTHING AT ALL. Two causes: the load stalled, "
-                      "OR the output is block-buffered and never flushed. "
-                      "Run the same command by hand in a terminal to tell them apart.)")
-
-            raise RuntimeError(
-                f"llama-cli hung during GGUF smoke test. Partial output → {hang_log}")
+    if res.hung:
+        hang_log = gguf_path + ".hang.txt"
+        with open(hang_log, "w", encoding="utf-8") as fh:
+            fh.write(f"$ {' '.join(res.hang_cmd)}\n"
+                     f"TIMEOUT after {config.gguf_smoke_timeout}s\n\n"
+                     f"{res.hang_partial}")
+        lines = [ln for ln in res.hang_partial.splitlines() if ln.strip()]
+        print(f"   *** llama-cli did not finish in "
+              f"{config.gguf_smoke_timeout}s. It emitted {len(lines)} lines "
+              f"before the clock ran out:")
+        for ln in lines[-25:]:
+            print("   | " + ln[:108])
+        if not lines:
+            print("   | (NOTHING AT ALL. Two causes: the load stalled, "
+                  "OR the output is block-buffered and never flushed. "
+                  "Run the same command by hand in a terminal to tell them "
+                  "apart.)")
+        raise RuntimeError(
+            f"llama-cli hung during GGUF smoke test. Partial output → "
+            f"{hang_log}")
 
     # Write smoke log (always, not just on failure)
     with open(smoke_log, "w", encoding="utf-8") as fh:
-        fh.write(f"$ {' '.join(stdbuf_cmd + base_cmd)}\n"
-                 f"returncode={proc_info['returncode'] if proc_info else '?'}\n\n"
-                 f"{out}")
-    tail = [ln for ln in out.splitlines() if ln.strip()][-12:]
+        fh.write(f"$ {' '.join(res.cmd)}\n"
+                 f"returncode={res.returncode if res.returncode is not None else '?'}\n\n"
+                 f"{res.out}")
+    tail = [ln for ln in res.out.splitlines() if ln.strip()][-12:]
     print("   " + "-" * 24 + " smoke test output (tail) " + "-" * 24)
     for ln in tail:
         print("   | " + ln[:108])
     print("   " + "-" * 74)
     print(f"   full output → {smoke_log}")
 
-    # THE EXIT CODE IS PART OF THE PROOF.
-    # This function's own docstring has always listed "the process exits
-    # cleanly" as check #1, and nothing checked it: returncode was captured
-    # and only ever interpolated into a log line. GGML_ASSERT, CUDA OOM and an
-    # unsupported quant all exit non-zero with a banner-rich stderr, which the
-    # old combined-stream check accepted without complaint.
-    if proc_info is None:
-        raise RuntimeError(
-            f"GGUF smoke test: llama-cli rejected every argument form tried "
-            f"({len(all_extra)} of them). See {smoke_log}.")
-    if proc_info["returncode"] != 0:
-        raise RuntimeError(
-            f"GGUF smoke test FAILED: llama-cli exited "
-            f"{proc_info['returncode']} without generating. See {smoke_log}.")
+    if not res.ok:
+        if res.best:
+            raise RuntimeError(
+                f"GGUF smoke test FAILED: {res.why}. The model loads, runs at "
+                f"full speed, and emits one token forever. Prime suspect: a "
+                f"tensor that is exactly zero where llama.cpp divides by it "
+                f"(see SHARED_EXPERT_GATE_FILL). See {smoke_log}.")
+        raise RuntimeError(f"GGUF smoke test FAILED: {res.why}. "
+                           f"See {smoke_log}.")
 
-    # Must produce at least one alphanumeric character ON STDOUT
-    if not any(c.isalnum() for c in gen):
-        raise RuntimeError(
-            f"GGUF smoke test produced no generated output on stdout "
-            f"(rc={proc_info['returncode']}). The model loaded and emitted "
-            f"nothing - stderr had {len(out) - len(gen)} bytes of banner. "
-            f"See {smoke_log}.")
-
-    # Check for degenerate run (NaN signature)
-    best, ch = _longest_char_run(gen)
-    print(f"   longest repeated-character run: {best}" +
-          (f" ({ch!r})" if best else ""))
-
-    if best >= config.gguf_degenerate_run:
-        raise RuntimeError(
-            f"GGUF smoke test FAILED: {best} identical {ch!r} characters "
-            f"in a row. That is the signature of NaN in the residual stream — "
-            f"the model loads, runs at full speed, and emits one token forever. "
-            f"Prime suspect: a tensor that is exactly zero where llama.cpp "
-            f"divides by it (see SHARED_EXPERT_GATE_FILL).")
-
+    print(f"   longest repeated-character run: {res.best}" +
+          (f" ({res.ch!r})" if res.best else ""))
     print("   smoke test PASSED — the GGUF generates real tokens")
 
     # WRITTEN LAST, AND ONLY HERE. Every check above can raise; none of them
     # can leave this file behind. export_is_done() reads THIS, not the log.
     with open(gguf_path + ".smokepass.txt", "w", encoding="utf-8") as fh:
-        fh.write(f"returncode={proc_info['returncode']}\n"
-                 f"generated_stdout_chars={len(gen)}\n"
-                 f"longest_repeated_run={best}\n"
+        fh.write(f"returncode={res.returncode}\n"
+                 f"generated_stdout_chars={len(res.gen)}\n"
+                 f"longest_repeated_run={res.best}\n"
                  f"log={smoke_log}\n")
 
     print(f"\n   try it:  {cli} -m {gguf_path} -ngl 99")
@@ -676,8 +711,6 @@ def smoke_gguf(gguf_path: str,
     checkout was therefore usable by the build and not by `ms-moe-maker
     smoke` - the command that exists to run it.
     """
-    import subprocess
-
     cli = resolve_llama_binary(llama_cpp_dir, "llama-cli")
     if not cli:
         looked = (f" (looked in {llama_cpp_dir}/build/bin, "
@@ -691,82 +724,29 @@ def smoke_gguf(gguf_path: str,
         return False
 
     print("   smoke test: generating...")
+    res = _run_smoke_once(gguf_path, prompt, tokens, timeout,
+                          degenerate_run, cli)
 
-    base_cmd = [cli, "-m", gguf_path, "-p", prompt,
-                "-n", str(tokens), "-ngl", "99"]
+    if res.hung:
+        hang_log = gguf_path + ".hang.txt"
+        with open(hang_log, "w", encoding="utf-8") as fh:
+            fh.write(f"$ {' '.join(res.hang_cmd)}\n"
+                     f"TIMEOUT after {timeout}s\n\n{res.hang_partial}")
+        print(f"   *** llama-cli did not finish in {timeout}s. "
+              f"Partial output → {hang_log}")
+        raise RuntimeError(f"llama-cli hung during smoke test ({hang_log})")
 
-    stdbuf_cmd = []
-    if shutil.which("stdbuf"):
-        stdbuf_cmd = ["stdbuf", "-oL", "-eL"]
-
-    all_extra = [["-st"], ["--single-turn"], ["-no-cnv"], []]
-
-    out = ""
-    gen = ""
-    rc = None
-    for extra in all_extra:
-        try:
-            cmd = stdbuf_cmd + base_cmd + extra
-            p = subprocess.run(
-                cmd, capture_output=True, text=True,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                timeout=timeout,
-            )
-            # See export_gguf: stdout is the generation, stderr is the
-            # banner, and judging the concatenation makes this unfailable.
-            gen = p.stdout or ""
-            out = (p.stdout or "") + (p.stderr or "")
-            low = out.lower()
-            bad_flag = any(s in low for s in (
-                "unrecognized", "invalid argument", "unknown argument",
-                "error while handling argument",
-            ))
-            if p.returncode == 0 or not bad_flag:
-                rc = p.returncode
-                break
-            print(f"   (llama-cli rejected {extra or '<no flag>'}; trying next)")
-        except subprocess.TimeoutExpired as e:
-            def _txt(v):
-                return v if isinstance(v, str) else v.decode("utf-8", "replace") if v else ""
-            partial = _txt(e.stdout) + _txt(e.stderr)
-            hang_log = gguf_path + ".hang.txt"
-            with open(hang_log, "w", encoding="utf-8") as fh:
-                fh.write(f"$ {' '.join(stdbuf_cmd + base_cmd + extra)}\n"
-                         f"TIMEOUT after {timeout}s\n\n{partial}")
-            print(f"   *** llama-cli did not finish in {timeout}s. "
-                  f"Partial output → {hang_log}")
-            raise
-
-    tail = [ln for ln in out.splitlines() if ln.strip()][-12:]
+    tail = [ln for ln in res.out.splitlines() if ln.strip()][-12:]
     print("   " + "-" * 24 + " smoke test output (tail) " + "-" * 24)
     for ln in tail:
         print("   | " + ln[:108])
     print("   " + "-" * 74)
 
-    if rc is None:
-        print(f"   ✗ llama-cli rejected every argument form tried "
-              f"({len(all_extra)} of them) — smoke test FAILED")
-        return False
-    if rc != 0:
-        print(f"   ✗ llama-cli exited {rc} — smoke test FAILED")
+    if not res.ok:
+        print(f"   ✗ {res.why} — smoke test FAILED")
         return False
 
-    # Must produce at least one alphanumeric character ON STDOUT
-    if not any(c.isalnum() for c in gen):
-        print("   ✗ No generated output on stdout (the model loaded and "
-              "emitted nothing) — smoke test FAILED")
-        return False
-
-    # Check for degenerate run (NaN signature)
-    best, ch = _longest_char_run(gen)
-    print(f"   longest repeated-character run: {best}"
-          + (f" ({ch!r})" if best else ""))
-
-    if best >= degenerate_run:
-        print(f"   ✗ Degenerate run: {best} identical {ch!r} characters "
-              f"in a row — NaN signature. Smoke test FAILED.")
-        return False
-
+    print(f"   longest repeated-character run: {res.best}"
+          + (f" ({res.ch!r})" if res.best else ""))
     print("   smoke test PASSED — the GGUF generates real tokens")
     return True

@@ -9,31 +9,45 @@ from ._common import _build_output_dir, _find_gguf, _load_recipe
 def _cmd_smoke(args):
     """Smoke-test the GGUF model — proves it generates outside Python."""
     from ..moe.export import smoke_gguf
-    
-    rec, errs, warns = _load_recipe(args.recipe, defaults_path=getattr(args, 'defaults', None))
+    from ..run.events import Events
+
+    rec, errs, warns = _load_recipe(args.recipe, quiet=bool(args.json),
+                                    defaults_path=getattr(args, 'defaults', None))
     if rec is None:
         return 1
-    
+
+    events = Events(enabled=bool(args.json))
+    say = events.say if args.json else print
+
     from ..config.pipeline import build_config
     config = build_config(rec)
 
     output_dir = _build_output_dir(rec)
     if not output_dir:
-        print("ERROR: could not resolve output directory from recipe.")
+        say("ERROR: could not resolve output directory from recipe.")
+        events.error(stage="smoke",
+                     message="could not resolve output directory from recipe.")
+        events.done(ok=False)
         return 1
-    
+
     gguf_path = _find_gguf(output_dir)
     if not gguf_path:
-        print(f"ERROR: no GGUF file found in {output_dir}.")
-        print(f"  Run 'ms-moe-maker build {args.recipe}' first.")
+        say(f"ERROR: no GGUF file found in {output_dir}.")
+        say(f"  Run 'ms-moe-maker build {args.recipe}' first.")
+        events.error(stage="smoke",
+                     message=f"no GGUF file found in {output_dir}")
+        events.done(ok=False)
         return 1
-    
-    print(f"\n{'=' * 60}")
-    print(f"Smoking GGUF: {gguf_path}")
-    print(f"{'=' * 60}")
-    
+
+    say(f"\n{'=' * 60}")
+    say(f"Smoking GGUF: {gguf_path}")
+    say(f"{'=' * 60}")
+
+    events.started(command="smoke", recipe_id=rec.recipe_id())
+
     if args.dryrun:
-        print(f"[DRY-RUN] Would smoke-test: {gguf_path}")
+        say(f"[DRY-RUN] Would smoke-test: {gguf_path}")
+        events.done(ok=True, dryrun=True)
         return 0
     
     try:
@@ -53,13 +67,14 @@ def _cmd_smoke(args):
         if script.strip():
             import subprocess
             script = script.strip()
-            print(f"   smoke.script: {script} {gguf_path}")
+            say(f"   smoke.script: {script} {gguf_path}")
             r = subprocess.run([sys.executable, script, gguf_path],
                                capture_output=True, text=True, timeout=3600)
-            print((r.stdout or "").strip())
+            say((r.stdout or "").strip())
             if r.stderr:
-                print((r.stderr or "").strip(), file=sys.stderr)
+                say((r.stderr or "").strip())
             if r.returncode != 0:
+                events.done(ok=False)
                 return 2
             # SAME PROOF MARKER AS THE BUILD'S CUSTOM SMOKE. The proof belongs
             # to the bytes it was run against: a smoke passed via smoke.script
@@ -69,6 +84,7 @@ def _cmd_smoke(args):
             with open(gguf_path + ".smokepass.txt", "w",
                       encoding="utf-8") as fh:
                 fh.write(f"custom script {script}\n")
+            events.done(ok=True)
             return 0
 
         ok = smoke_gguf(
@@ -79,14 +95,18 @@ def _cmd_smoke(args):
             llama_cpp_dir=config.llama_cpp_dir,
         )
     except Exception as exc:
-        print(f"\nSmoke test FAILED: {exc}", file=sys.stderr)
+        say(f"\nSmoke test FAILED: {exc}")
         import traceback
         traceback.print_exc()
+        events.error(stage="smoke", message=str(exc))
+        events.done(ok=False)
         return 2
-    
+
     if ok:
-        print("\nSmoke test PASSED — model generates text outside Python.")
+        say("\nSmoke test PASSED — model generates text outside Python.")
+        events.done(ok=True)
         return 0
     else:
-        print("\nSmoke test FAILED — model did not produce valid output.")
+        say("\nSmoke test FAILED — model did not produce valid output.")
+        events.done(ok=False)
         return 2

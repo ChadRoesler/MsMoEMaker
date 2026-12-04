@@ -9,9 +9,9 @@ from pydantic import BaseModel
 
 from .config import DatasetSpecification, ScorerConfig, Settings
 from .model import Model
-from .plugin import get_plugin_namespace, is_builtin_plugin, load_plugin
+from .plugin import is_builtin_plugin, load_plugin
 from .scorer import Context, Score, Scorer
-from .utils import deep_merge_dicts, parse_study_direction, print
+from .utils import parse_study_direction, print
 
 
 @dataclass
@@ -130,34 +130,13 @@ class Evaluator:
     def _get_scorer_settings_raw(
         self, *, scorer_cls: type[Scorer], instance_name: str | None
     ) -> dict[str, Any]:
-        """
-        Build the raw settings dict for a scorer class and optional instance.
-
-        Config rules:
-        - Base settings live in `[scorer.ClassName]` (applies to all instances).
-        - Instance overrides live in `[scorer.ClassName_<instance_name>]` (preferred).
-        - Only merge/validate keys that exist in the scorer Settings schema.
-        """
-        settings_model = scorer_cls.get_settings_model()
-        if settings_model is None:
-            # No settings schema: nothing to merge/validate.
-            return {}
-
-        class_name = scorer_cls.__name__
-
-        namespaces = [f"scorer.{class_name}"]
-        if instance_name:
-            namespaces.append(f"scorer.{class_name}_{instance_name}")
-
-        merged_settings: dict[str, Any] = {}
-        allowed_keys = set(settings_model.model_fields.keys())
-
-        for namespace in namespaces:
-            raw_table = get_plugin_namespace(self.settings.model_extra, namespace)
-            filtered = {k: v for k, v in raw_table.items() if k in allowed_keys}
-            merged_settings = deep_merge_dicts(merged_settings, filtered)
-
-        return merged_settings
+        """The same merge rules as Plugin.get_settings_raw, which the jammed-in
+        v2 modifier layer also uses. One copy serves both now - the vendored
+        trim had split this into an evaluator-local copy while upstream kept
+        one, and two copies of namespace-merging is how settings drift."""
+        return scorer_cls.get_settings_raw(
+            self.settings.model_extra, "scorer", instance_name
+        )
 
     def all_scorers_reproducible(self) -> bool:
         """

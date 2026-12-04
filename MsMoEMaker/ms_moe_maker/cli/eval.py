@@ -15,9 +15,18 @@ def _cmd_eval(args):
     was hardcoded in the function body, so the recipe's `eval:` block, which
     the README documents and run_eval reads, could not reach it.
     """
-    rec, errs, warns = _load_recipe(args.recipe, defaults_path=getattr(args, 'defaults', None))
+    from ..run.events import Events
+
+    rec, errs, warns = _load_recipe(args.recipe, quiet=bool(args.json),
+                                    defaults_path=getattr(args, 'defaults', None))
     if rec is None:
         return 1
+
+    # --json GETS THE SAME TWO-CHANNEL CONTRACT AS build. Prose goes through
+    # `say` (stderr when the machine owns stdout); the event stream carries
+    # started/done plus the verdict fields a consumer can act on.
+    events = Events(enabled=bool(args.json))
+    say = events.say if args.json else print
 
     from ..config.pipeline import build_config
     from ..eval import run_eval
@@ -41,23 +50,31 @@ def _cmd_eval(args):
         "max_new_tokens": rec.eval.max_new_tokens,
     }
 
-    print(f"\nEvaluation - mode={spec['mode']}"
-          + (f"  (custom script: {spec['script']})" if spec["script"] else ""))
+    say(f"\nEvaluation - mode={spec['mode']}"
+        + (f"  (custom script: {spec['script']})" if spec["script"] else ""))
 
     if args.plan:
-        print(f"[plan] would run eval: {spec}")
+        say(f"[plan] would run eval: {spec}")
+        events.done(ok=True, planned_only=True)
         return 0
+
+    events.started(command="eval", recipe_id=rec.recipe_id(),
+                   mode=spec["mode"])
 
     try:
         report = run_eval(config, spec=spec)
     except Exception as exc:
-        print(f"\nEval FAILED: {exc}", file=sys.stderr)
+        say(f"\nEval FAILED: {exc}")
         import traceback
         traceback.print_exc()
+        events.error(stage="eval", message=str(exc))
+        events.done(ok=False)
         return 2
 
     if not report.ok:
-        print(f"\nEval could not run: {report.message}", file=sys.stderr)
+        say(f"\nEval could not run: {report.message}")
+        events.error(stage="eval", message=report.message)
+        events.done(ok=False)
         return 2
 
     # PERSIST BEFORE PRINTING, and the order is the point. `_print_eval_report`
@@ -79,42 +96,51 @@ def _cmd_eval(args):
     saved = Path(config.output_root) / EVAL_REPORT_NAME
     try:
         save_eval_report(report, saved, build_id=_build_id(config))
-        print(f"\n  eval report -> {saved}")
+        say(f"\n  eval report -> {saved}")
     except OSError as exc:
         # A read-only or full run directory must not turn a measurement that
         # SUCCEEDED into a command that failed. Say so and carry on to the
         # numbers, which are still correct and still worth reading.
-        print(f"\n[warn] could not write the eval report to {saved}: {exc}",
-              file=sys.stderr)
+        say(f"\n[warn] could not write the eval report to {saved}: {exc}")
 
-    _print_eval_report(report)
+    if args.json:
+        # THE HUMAN REPORT IS PROSE. Under --json it belongs on stderr, same
+        # bargain the builder pays with its bare prints.
+        import contextlib
+        with contextlib.redirect_stdout(sys.stderr):
+            _print_eval_report(report)
+    else:
+        _print_eval_report(report)
 
     # THREE OUTCOMES, THREE EXIT CODES. "We could not measure it" must never
     # share a code with "it passed" - conflating those is exactly what the old
     # proxy scorer did, and why it read as good news for a check that could not
     # fire.
     if report.caveats:
-        print("\n[~] READ WITH THIS IN MIND:")
+        say("\n[~] READ WITH THIS IN MIND:")
         for c in report.caveats:
-            print(f"      - {c}")
+            say(f"      - {c}")
     if report.undiscriminating:
-        print(f"\n[~] NOT SPECIALISED: {', '.join(report.undiscriminating)}")
-        print("      Used, but showing no preference for their own domain.")
-        print("      The stitch is fine; this is a router-training result.")
-        print("      Fix: more router steps — raise router.epochs (free) or")
-        print("      router_mix_total. Measured: corpus quality, domain contrast")
-        print("      and expert strength do not move enrichment; the router's own")
-        print("      step count does.")
+        say(f"\n[~] NOT SPECIALISED: {', '.join(report.undiscriminating)}")
+        say("      Used, but showing no preference for their own domain.")
+        say("      The stitch is fine; this is a router-training result.")
+        say("      Fix: more router steps — raise router.epochs (free) or")
+        say("      router_mix_total. Measured: corpus quality, domain contrast")
+        say("      and expert strength do not move enrichment; the router's own")
+        say("      step count does.")
     if report.dead_experts:
-        print(f"\n[!] DEAD EXPERTS: {', '.join(report.dead_experts)}")
+        say(f"\n[!] DEAD EXPERTS: {', '.join(report.dead_experts)}")
+        events.done(ok=False, dead_experts=list(report.dead_experts))
         return 2
     if report.unmeasured:
-        print(f"\n[?] UNMEASURABLE ({len(report.unmeasured)}):")
+        say(f"\n[?] UNMEASURABLE ({len(report.unmeasured)}):")
         for u in report.unmeasured:
-            print(f"      - {u}")
-        print("\n    Nothing failed. Nothing was proven either.")
+            say(f"      - {u}")
+        say("\n    Nothing failed. Nothing was proven either.")
+        events.done(ok=False, unmeasured=list(report.unmeasured))
         return 3
-    print("\n[ok] No dead experts. Every check measured.")
+    say("\n[ok] No dead experts. Every check measured.")
+    events.done(ok=True)
     return 0
 
 

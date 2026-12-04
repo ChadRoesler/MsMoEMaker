@@ -7,8 +7,9 @@ on:
       - "v*"
   pull_request:
 
-permissions:
-  contents: write
+# No workflow-level permissions: each job declares its own, least privilege.
+# Every read-only job carries `contents: read`; only build-and-release asks
+# for `contents: write` (the GitHub Release).
 
 # ── Test matrix ───────────────────────────────────────────────────────────
 jobs:
@@ -515,6 +516,8 @@ jobs:
     needs: [test, test-windows, docs-check, lint, recipes-check, install-shapes]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the GitHub Release; everything else in this job only reads
 
     steps:
       - name: Checkout

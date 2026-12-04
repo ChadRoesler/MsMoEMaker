@@ -1210,20 +1210,17 @@ def generate_agent_traces(config, callback=None,
                   f"{f', cut short {cut_short}' if cut_short else ''}"
                   f"{f', salvaged {salvaged}' if salvaged else ''}, "
                   f"{rate:.1f}/s, ETA {eta:.0f} min)")
-            if cut_short and cut_short > attempted * 0.25:
-                print(f"   NOTE: {100 * cut_short / max(attempted, 1):.0f}% of "
-                      f"generations hit the token cap and were discarded. "
-                      f"Raise budget.agent_teacher_max_new (0 = as far as the "
-                      f"engine window allows)"
-                      + (", or set budget.teacher_overrun: answer-only to "
-                         "finish them inside the budget you already have - "
-                         "an assembled call still has to parse and validate "
-                         "against the tool surface, so a bad one cannot slip "
-                         "through as a good row"
-                         if overrun == OVERRUN_DISCARD else
-                         f", or raise budget.teacher_answer_reserve (now "
-                         f"{reserve})")
-                      + ".")
+            _cut_short_note(cut_short, attempted,
+                "Raise budget.agent_teacher_max_new (0 = as far as the "
+                "engine window allows)"
+                + (", or set budget.teacher_overrun: answer-only to finish "
+                   "them inside the budget you already have - an assembled "
+                   "call still has to parse and validate against the tool "
+                   "surface, so a bad one cannot slip through as a good row"
+                   if overrun == OVERRUN_DISCARD else
+                   f", or raise budget.teacher_answer_reserve (now "
+                   f"{reserve})")
+                + ".")
 
             # Tripwire: broken teacher
             if attempted > 200 and acc < 5:
@@ -1574,31 +1571,18 @@ def generate_reasoning_traces(config, expert_name, callback=None,
                   f"{f', cut short {cut_short}' if cut_short else ''}"
                   f"{f', salvaged {salvaged}' if salvaged else ''}, "
                   f"{rate:.1f}/s, ETA {eta:.0f} min)")
-            if cut_short and cut_short > attempted * 0.25:
-                # A QUARTER OF THE BUDGET SPENT ON TRACES NOBODY KEEPS is a
-                # setting, not a fluctuation. Said once, loudly, rather than
-                # left for somebody to infer from a dangling word in a row
-                # they happened to open.
-                #
-                # NAME THE LEVER THE READER CAN ACTUALLY PULL. "Raise the
-                # budget" is the whole answer only for somebody with VRAM
-                # spare. On the hardware this project builds for, the budget
-                # IS the constraint, and the advice that helps is the other
-                # one - which nobody discovers unless it is said here.
-                print(f"   NOTE: {100 * cut_short / max(attempted, 1):.0f}% of "
-                      f"generations hit the token cap and were discarded. "
-                      f"Raise budget.reasoning_teacher_max_new (0 = as far "
-                      f"as the engine window allows)"
-                      + (", or set budget.teacher_overrun: close-and-answer to "
-                         "finish them inside the budget you already have - "
-                         "discarding a truncated generation does not shorten "
-                         "this corpus, it keeps whichever material happened "
-                         "to fit"
-                         if overrun == OVERRUN_DISCARD else
-                         f", or raise budget.teacher_answer_reserve (now "
-                         f"{reserve}) - these overran, were given a reserve "
-                         f"to finish in, and ran out of that too")
-                      + ".")
+            _cut_short_note(cut_short, attempted,
+                "Raise budget.reasoning_teacher_max_new (0 = as far as the "
+                "engine window allows)"
+                + (", or set budget.teacher_overrun: close-and-answer to "
+                   "finish them inside the budget you already have - "
+                   "discarding a truncated generation does not shorten this "
+                   "corpus, it keeps whichever material happened to fit"
+                   if overrun == OVERRUN_DISCARD else
+                   f", or raise budget.teacher_answer_reserve (now "
+                   f"{reserve}) - these overran, were given a reserve to "
+                   f"finish in, and ran out of that too")
+                + ".")
             if callback:
                 # INSIDE THE LOOP. Every callback in this file fired either
                 # before the loop or after os.replace, so between "stage
@@ -1787,24 +1771,18 @@ def generate_domain_traces(config, expert_name, callback=None,
                   f"{f', cut short {cut_short}' if cut_short else ''}"
                   f"{f', salvaged {salvaged}' if salvaged else ''}, "
                   f"{rate:.1f}/s, ETA {eta:.0f} min)")
-            if cut_short and cut_short > attempted * 0.25:
-                # THIS IS THE NOTE THAT FIRED SEVEN TIMES IN A REAL GAUNTLET
-                # and named only the lever that costs VRAM. On the hardware
-                # this project builds for, the budget IS the constraint.
-                print(f"   NOTE: {100 * cut_short / max(attempted, 1):.0f}% of "
-                      f"generations hit the token cap and were discarded. "
-                      f"Raise budget.domain_teacher_max_new (0 = as far as "
-                      f"the engine window allows)"
-                      + (", or set budget.teacher_overrun: answer-only to "
-                         "finish them inside the budget you already have - "
-                         "discarding a truncated generation does not shorten "
-                         "this corpus, it keeps whichever material happened "
-                         "to fit"
-                         if overrun == OVERRUN_DISCARD else
-                         f", or raise budget.teacher_answer_reserve (now "
-                         f"{reserve}) - these were given a reserve to finish "
-                         f"in and ran out of that too")
-                      + ".")
+            _cut_short_note(cut_short, attempted,
+                "Raise budget.domain_teacher_max_new (0 = as far as the "
+                "engine window allows)"
+                + (", or set budget.teacher_overrun: answer-only to finish "
+                   "them inside the budget you already have - discarding a "
+                   "truncated generation does not shorten this corpus, it "
+                   "keeps whichever material happened to fit"
+                   if overrun == OVERRUN_DISCARD else
+                   f", or raise budget.teacher_answer_reserve (now "
+                   f"{reserve}) - these were given a reserve to finish in "
+                   f"and ran out of that too")
+                + ".")
             if callback:
                 callback(st.DATA_SYNTH, "running",
                          f"{expert_name}: {kept}/{n} traces "
@@ -2049,6 +2027,22 @@ def _overrun_stem(text, policy: str, style, speaks_tags: bool,
     if not thought.strip():
         return None
     return thought + _terminator(style, speaks_tags, marker)
+
+
+def _cut_short_note(cut_short: int, attempted: int, remedy: str) -> None:
+    """The cap-hit advisory, ONE copy of its guard and framing.
+
+    Triplicated for the agent/domain/reasoning loops with three remedies and
+    three histories - the threshold, the percentage, and the sentence shape
+    are one fact, and a copy per loop is how the wording drifts. Fires when
+    more than a quarter of attempts were discarded: that is a setting, not a
+    fluctuation. The remedy (which lever to pull) stays the caller's, because
+    it genuinely differs per loop.
+    """
+    if not cut_short or cut_short <= attempted * 0.25:
+        return
+    print(f"   NOTE: {100 * cut_short / max(attempted, 1):.0f}% of "
+          f"generations hit the token cap and were discarded. {remedy}")
 
 
 def _finish(rendered: str, tokenizer) -> str:

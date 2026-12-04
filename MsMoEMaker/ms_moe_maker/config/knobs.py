@@ -146,6 +146,48 @@ KNOBS: Dict[str, Knob] = {
         "default because every measured number is ablation-shaped.",
         recipe="abliterate.modifier"),
 
+    # ── the formerly-unpinnable knobs ──────────────────────────────────────
+    "use_unsloth": Knob(
+        "Train the specialists with unsloth kernels instead of plain "
+        "transformers+PEFT. An explicit True or False beats the environment; "
+        "silence falls to MSMOE_UNSLOTH.",
+        recipe="runtime.use_unsloth"),
+    "gradient_checkpointing": Knob(
+        "Recompute activations instead of storing them, trading speed for "
+        "VRAM. An explicit answer beats the environment; silence falls to "
+        "MSMOE_GRAD_CKPT.",
+        recipe="runtime.gradient_checkpointing"),
+    "attn_impl": Knob(
+        "The attention implementation the trainers use (sdpa, eager, ...). "
+        "Empty means the default sdpa.",
+        recipe="runtime.attn_impl"),
+    "vllm_quantization": Knob(
+        "The vLLM quantization the teacher engine loads ('' = none).",
+        recipe="runtime.vllm_quantization"),
+    "packing_strategy": Knob(
+        "How SFTTrainer packs multiple examples into one sequence. Empty "
+        "means the default wrapped.",
+        recipe="budget.packing_strategy"),
+    "target_modules": Knob(
+        "Which linear projections the LoRA adapters attach to. Empty means "
+        "the three MLP projections.",
+        recipe="budget.target_modules"),
+    "lr_lora": Knob(
+        "The LoRA learning rate. -1 means the historical default (2e-4).",
+        recipe="budget.lr_lora"),
+    "specialist_save_steps": Knob(
+        "How often a specialist checkpoints during training. -1 means the "
+        "historical default (200).",
+        recipe="budget.specialist_save_steps"),
+    "seed": Knob(
+        "The run's master seed, from which every expert and teacher seed "
+        "derives. -1 means the historical default (42).",
+        recipe="budget.seed"),
+    "chars_per_token_est": Knob(
+        "Tokens-per-character estimate used when sizing a corpus before "
+        "collection. -1 means the historical 3.2.",
+        recipe="corpus.chars_per_token_est"),
+
     # ── reasoning ─────────────────────────────────────────────────────────
     "reasoning": Knob(
         "True when the base model writes out its thinking before it answers. "
@@ -554,15 +596,17 @@ def readme_rows() -> Dict[str, str]:
 #
 # These cannot be expressed. Every one of them is in `build_fingerprint` - so
 # every one of them changes what the build produces - and none of them has a
-# recipe key to write it into. Three kinds, and the distinction matters because
-# the fixes are different:
+# recipe key to write it into. Two kinds now:
 #
-#   "env"       your SHELL decides part of the model. The worst of the three
-#               for handing work to somebody, because nothing on disk records
-#               it and the person receiving it has no reason to suspect.
-#   "constant"  a literal in build_config. Stable until an upgrade moves it,
-#               at which point every exported recipe silently gets the new one.
+#   "constant"  a PipelineConfig default (the prompt lists). Stable until an
+#               upgrade moves it, at which point every exported recipe
+#               silently gets the new one.
 #   "cli"       correctly not a recipe key - it describes THIS invocation.
+#
+# (The "env" kind no longer exists: use_unsloth and gradient_checkpointing
+# became runtime.* keys, and the rest of the MSMOE_* family folds through
+# --env-wins. Most of the "constant" kind got budget.*/runtime.*/corpus.*
+# keys in the same sweep - the ten former literals are pinnable now.)
 #
 # THE ANSWER IS NOT TO PRETEND. A bundle records the whole resolved fingerprint
 # in `bundle.json`, and import diffs it against what this box resolves - so an
@@ -576,31 +620,10 @@ def readme_rows() -> Dict[str, str]:
 # pinnable or named here - so a NEW unpinnable field is a choice somebody makes
 # on purpose rather than a hole that opens quietly.
 UNPINNABLE: Dict[str, str] = {
-    # -- the shell decides ------------------------------------------------
-    # use_vllm USED TO LIVE HERE, with the reason "which generator produced
-    # the corpus is not recorded anywhere on disk". That was true, and it
-    # was an argument for giving it a recipe key rather than for leaving it
-    # unrecordable: it is a fingerprinted field that changes the corpus, so
-    # a bundle that could not say which generator made the data was a
-    # bundle missing something it needed. It is `runtime.use_vllm` now and
-    # stamps like any other knob.
-    "use_unsloth": "env: MSMOE_UNSLOTH.",
-    "gradient_checkpointing": "env: MSMOE_GRAD_CKPT.",
-    # -- literals in build_config -----------------------------------------
-    "attn_impl": "constant in build_config ('sdpa').",
-    # vllm_max_len LEFT HERE when it became `runtime.vllm_max_len`: it is the
-    # ceiling an unbounded teacher budget actually runs into, so a bundle that
-    # could not carry it could not describe what its corpus was allowed to be.
-    "vllm_quantization": "constant in build_config (None).",
-    "packing_strategy": "constant in build_config ('wrapped').",
-    "target_modules": "constant in build_config (the three MLP projections).",
-    "lr_lora": "constant in build_config (2e-4). A release that retunes this "
-               "changes every exported recipe's meaning without editing one.",
-    "specialist_save_steps": "constant in build_config (200).",
-    "chars_per_token_est": "constant in build_config (3.2). Feeds the corpus "
-                           "size estimate, so it moves how much data is "
-                           "collected.",
-    "seed": "PipelineConfig default (42); nothing sets it from a recipe.",
+    # -- PipelineConfig defaults (prompt lists) ----------------------------
+    # A recipe key for these would be a wall of YAML; the README note about
+    # them being unreachable stands until someone actually wants to edit
+    # prompt shapes.
     "code_prompt_templates": "PipelineConfig default. See the note in the "
                              "README about this field being unreachable.",
     "code_prompt_unnamed": "PipelineConfig default, same as above.",

@@ -142,7 +142,7 @@ See `knobs.UNPINNABLE`.
 |---|---|
 | `--plan` | resolve config + stages, run nothing |
 | `--dryrun` | real build on the smallest rung (needs torch) |
-| `--json` | JSON Lines events on stdout, prose on stderr |
+| `--json` | JSON Lines events on stdout, prose on stderr — **every verb**: build, validate, eval, smoke, corpus |
 | `--force` | redo stages whose artifacts already exist |
 | `--defaults PATH` | layer an explicit defaults file under the recipe |
 | `--offline` | skip reachability checks (no network calls) |
@@ -165,6 +165,9 @@ See `knobs.UNPINNABLE`.
 | `HF_HOME` | Hugging Face cache location |
 | `MSMOE_TARGET_STEPS` | transport to the legacy `--pipeline` child; beats the recipe only with `--env-wins` |
 | `MSMOE_LOAD_IN_4BIT` | fills in when the recipe is silent; beats an explicit recipe only with `--env-wins` |
+| `MSMOE_AGENT_SAMPLES` | generated trace count; beats the recipe only with `--env-wins` |
+| `MSMOE_DENSE_LAYERS` | comma-separated dense layer indices; beats the recipe only with `--env-wins` |
+| `MSMOE_SMOKE_TIMEOUT` | GGUF smoke timeout; beats the recipe only with `--env-wins` |
 | `MSMOE_DIRECT_LOAD` | router loads the skeleton via mmap streaming (lower peak memory) |
 | `MSMOE_ROUTER_4BIT` | frozen router experts in nf4 (~28 GB), gate stays fp32 |
 | `MSMOE_SKIP_DENSE_BACKWARD` | skip the dense-layer backward pass during router training |

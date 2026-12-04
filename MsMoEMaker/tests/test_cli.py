@@ -196,6 +196,18 @@ class TestCliOverrides:
         assert rec.budget.target_steps == 150
         assert "must be >= 1" in capsys.readouterr().out
 
+    def test_env_wins_folds_the_whole_legacy_family(self, monkeypatch):
+        """The three historical env-first knobs now obey the same ladder as
+        the rest: the recipe wins unless --env-wins folds the export in."""
+        monkeypatch.setenv("MSMOE_AGENT_SAMPLES", "4242")
+        monkeypatch.setenv("MSMOE_DENSE_LAYERS", "0,1")
+        monkeypatch.setenv("MSMOE_SMOKE_TIMEOUT", "77")
+        rec = self._rec()
+        self._apply(rec, env_wins=True)
+        assert rec.corpus.synth_samples == 4242
+        assert rec.moe.dense_layers == [0, 1]
+        assert rec.smoke.timeout == 77
+
 
 def test_a_build_of_a_broken_recipe_closes_the_json_stream(
         tmp_path, monkeypatch, capsys):
@@ -248,3 +260,61 @@ def test_a_custom_smoke_script_leaves_the_same_proof_as_the_builtin(
         "a custom smoke that passed left no proof - export_is_done() cannot "
         "see it and every resume re-runs the script")
     assert "custom script" in marker.read_text(encoding="utf-8")
+
+
+# -- --json on EVERY verb ------------------------------------------------------
+
+class TestJsonStreamsOnEveryVerb:
+    """--json is a two-channel contract on every verb now, not just build and
+    validate: stdout parses as JSON lines and always terminates with `done`,
+    so a consumer never meets prose where it parses events."""
+
+    @staticmethod
+    def _kinds(out):
+        lines = [l for l in out.splitlines() if l.strip()]
+        assert lines, "no events at all - the failure was invisible"
+        return [json.loads(l)["event"] for l in lines]
+
+    def test_eval_plan_streams(self, lonely_recipe, capsys):
+        rc = main(["eval", str(lonely_recipe), "--plan", "--json"])
+        kinds = self._kinds(capsys.readouterr().out)
+        assert rc == 0
+        assert kinds[-1] == "done"
+
+    def test_smoke_dryrun_streams(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        recipe = tmp_path / "recipe.yaml"
+        recipe.write_text(
+            "schema_version: 1\nname: t\nsize: 0.5B\n"
+            "experts:\n"
+            "  - name: a\n    source: {kind: hf, repo: o/d}\n"
+            "  - name: b\n    source: {kind: hf, repo: o/e}\n",
+            encoding="utf-8")
+        out = tmp_path / "msmoe_run_0.5B"
+        out.mkdir(parents=True)
+        (out / "m.gguf").write_bytes(b"x")
+        rc = main(["smoke", "recipe.yaml", "--dryrun", "--json"])
+        kinds = self._kinds(capsys.readouterr().out)
+        assert rc == 0
+        assert kinds[-1] == "done"
+
+    def test_corpus_streams(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        recipe = tmp_path / "recipe.yaml"
+        recipe.write_text(
+            "schema_version: 1\nname: t\nsize: 0.5B\n"
+            "experts:\n"
+            "  - name: a\n    source: {kind: local, path: ./notes}\n"
+            "  - name: b\n    source: {kind: local, path: ./notes}\n",
+            encoding="utf-8")
+        data = tmp_path / "msmoe_data"
+        data.mkdir()
+        rows = [json.dumps({"text": f"def f{i}(): return {i}", "repo": f"o/r{i}"})
+                for i in range(80)]
+        for name in ("a", "b"):
+            (data / f"{name}_code.jsonl").write_text(
+                "\n".join(rows) + "\n", encoding="utf-8")
+        rc = main(["corpus", "recipe.yaml", "--json"])
+        kinds = self._kinds(capsys.readouterr().out)
+        assert rc == 0
+        assert kinds[-1] == "done"

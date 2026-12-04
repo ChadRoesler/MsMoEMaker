@@ -367,6 +367,11 @@ your file.
 | `teacher_tell_budget` | false | Put the room available into the teacher's own prompt, in words, so it aims to fit. Lowers the overrun rate; bounds nothing, because no model obeys a length instruction exactly. |
 | `teacher_overrun` | discard | What to do when a generation overruns anyway. `discard` throws it away; `answer-only` finishes one whose answer was cut; `close-and-answer` also closes a thought still in progress and buys its answer. |
 | `teacher_answer_reserve` | -1 | Tokens held back to buy that ending. `-1` = a quarter of *that loop's* budget, floored at 64, never more than half — a reserve that eats the budget leaves nothing to think with. |
+| `lr_lora` | 2e-4 | The LoRA learning rate. `-1` = the historical default; this was a silent literal for the bundle's whole life, so a recipe can finally carry its own. |
+| `specialist_save_steps` | 200 | How often a specialist checkpoints during training. `-1` = the historical default. |
+| `seed` | 42 | The run's master seed; every expert and teacher seed derives from it. `-1` = the historical default. |
+| `packing_strategy` | wrapped | How SFTTrainer packs examples into one sequence. Empty = the default `wrapped`. |
+| `target_modules` | (MLP projections) | Which linear projections the LoRA adapters attach to, as a list. Empty = `gate_proj`, `up_proj`, `down_proj`. |
 
 **Three loops, three ceilings, and `0` means unbounded.** The agent loop answers
 with one JSON tool call, the domain loop with a page of prose, the reasoning loop
@@ -486,6 +491,7 @@ why `random` is the default.
 | `router_mix_total` | 16000 (4000 dry) | Rows in the stratified mix the gate trains on. Divided by `batch × accum` and multiplied by `epochs`, this is the router's step count — the number that decides whether the MoE routes at all. |
 | `per_repo_cap` | 20 | Most files **one repository may contribute to one language**. Not a tuning knob: measured, a single enterprise codebase filled 78% of a C# corpus and the expert learned one company's house style instead of the language. |
 | `max_shards` | 80 | How many corpus shards the scan may pull before giving up, at roughly 0.57 GB each. |
+| `chars_per_token_est` | 3.2 | Tokens-per-character estimate used to size a corpus before it is collected. `-1` = the historical default; feeds the size estimate, so it moves how much data gets pulled. |
 | `synth_samples` | 15000 (2000 dry) | Traces to **generate** per generated expert. A target, not a ceiling — the teacher runs until it hits it, so this knob is time. `max_samples` caps it. |
 
 One expert can also carry its own numbers: `tokens: 12_000_000` on an expert
@@ -553,6 +559,10 @@ token forever.
 | `llama_cpp` | (search) | Path to your llama.cpp build. **Put it here, not in an env var** — this is the one path most likely to differ per box, so a recipe that can't carry it is a recipe that exports nothing on your friend's machine. |
 | `use_vllm` | false | Serve the teacher through vLLM instead of plain transformers. Much faster generation, and a second serving stack to install and keep happy. It also moves the teacher batch from 96 to 512 and is part of the build fingerprint, so preflight **fails** rather than falling back quietly — a corpus generated without it is not the corpus this `build_id` describes. |
 | `vllm_max_len` | 4096 | vLLM's context window. It is what reserves the KV cache, and it is **the real ceiling any unbounded teacher budget runs into** — ask for unbounded without raising this and you have asked for less room than you think. |
+| `vllm_quantization` | none | vLLM quantization for the teacher engine (`''` = none). |
+| `use_unsloth` | false | Train specialists with unsloth kernels. An explicit `true`/`false` wins over the environment; silence falls to `MSMOE_UNSLOTH`. |
+| `gradient_checkpointing` | false | Recompute activations instead of storing them — speed for VRAM. Same explicit-beats-env rule as `use_unsloth`. |
+| `attn_impl` | sdpa | The attention implementation the trainers use. Empty = `sdpa`. |
 
 #### `abliterate:` — decensor the base first
 
@@ -924,14 +934,19 @@ which you can implement in any language you like.
 | `MSMOE_LLAMA_CPP` | Path to llama.cpp |
 | `MSMOE_TARGET_STEPS` | Per-specialist step count — **beats the recipe only with `--env-wins`** |
 | `MSMOE_LOAD_IN_4BIT` | 4-bit training when the recipe is silent — **beats an explicit recipe only with `--env-wins`** |
+| `MSMOE_AGENT_SAMPLES` | Traces to generate per generated expert — **beats the recipe only with `--env-wins`** |
+| `MSMOE_DENSE_LAYERS` | Comma-separated dense layer indices — **beats the recipe only with `--env-wins`** |
+| `MSMOE_SMOKE_TIMEOUT` | GGUF smoke timeout in seconds — **beats the recipe only with `--env-wins`** |
 | `MSMOE_DIRECT_LOAD=1` | Router loads the skeleton via mmap streaming (lower peak memory) |
 | `MSMOE_ROUTER_4BIT=1` | Frozen router experts in nf4 (~28 GB), gate stays fp32 |
 
 The `MSMOE_*` names are inherited from the script this tool was carved out of
 and are still read for compatibility. New levers get `MSMOE_*`. The ladder is
 **CLI flag > recipe > env** — a recipe is a document you hand to someone else,
-so an exported variable never silently rebuilds it at different settings;
-`--env-wins` is the deliberate way to let the environment beat the recipe.
+so an exported variable never silently rebuilds it at different settings
+(where the recipe is silent, the environment may fill in). `--env-wins` folds
+the whole family into the recipe up front, which is the deliberate way to let
+the environment beat an explicit recipe.
 
 ## Supported base models
 

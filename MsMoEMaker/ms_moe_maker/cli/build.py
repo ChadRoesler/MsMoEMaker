@@ -25,6 +25,11 @@ def _apply_cli_overrides(rec, args, say) -> None:
     actually do.
     """
     if getattr(args, "env_wins", False):
+        # THE FULL LADDER, ENFORCED HERE. Every MSMOE_* export that has a
+        # recipe counterpart folds into the recipe so the recipe carries the
+        # winning answer by the time build_config runs. Exports with no
+        # recipe counterpart (MSMOE_DRYRUN, MSMOE_ROUTER_4BIT, ...) stay
+        # read by their own consumers - there is nothing to beat.
         steps = os.environ.get("MSMOE_TARGET_STEPS", "").strip()
         if steps:
             rec.budget.target_steps = int(steps)
@@ -36,6 +41,38 @@ def _apply_cli_overrides(rec, args, say) -> None:
         elif four in ("0", "false", "no"):
             rec.runtime.load_in_4bit = False
             say("[env-wins] runtime.load_in_4bit -> False")
+        agent = os.environ.get("MSMOE_AGENT_SAMPLES", "").strip()
+        if agent:
+            rec.corpus.synth_samples = int(agent)
+            say(f"[env-wins] corpus.synth_samples -> {rec.corpus.synth_samples}")
+        dense = os.environ.get("MSMOE_DENSE_LAYERS", "").strip()
+        if dense:
+            rec.moe.dense_layers = [int(x) for x in dense.split(",") if x.strip()]
+            say(f"[env-wins] moe.dense_layers -> {rec.moe.dense_layers}")
+        smoke = os.environ.get("MSMOE_SMOKE_TIMEOUT", "").strip()
+        if smoke:
+            rec.smoke.timeout = int(smoke)
+            say(f"[env-wins] smoke.timeout -> {rec.smoke.timeout}")
+        lora = os.environ.get("MSMOE_LORA_R", "").strip()
+        if lora:
+            rec.budget.lora_r = int(lora)
+            say(f"[env-wins] budget.lora_r -> {rec.budget.lora_r}")
+        vllm = os.environ.get("MSMOE_VLLM", "").strip().lower()
+        if vllm:
+            rec.runtime.use_vllm = vllm not in ("0", "false", "no")
+            say(f"[env-wins] runtime.use_vllm -> {rec.runtime.use_vllm}")
+        tier = os.environ.get("MSMOE_TIER", "").strip()
+        if tier:
+            rec.runtime.hardware_tier = tier
+            say(f"[env-wins] runtime.hardware_tier -> {tier}")
+        base = os.environ.get("MSMOE_BASE_MODEL", "").strip()
+        if base:
+            rec.base = base
+            say(f"[env-wins] base -> {base}")
+        llama = os.environ.get("MSMOE_LLAMA_CPP", "").strip()
+        if llama:
+            rec.runtime.llama_cpp = llama
+            say(f"[env-wins] runtime.llama_cpp -> {llama}")
     steps = getattr(args, "target_steps", None)
     if steps:
         if steps < 1:

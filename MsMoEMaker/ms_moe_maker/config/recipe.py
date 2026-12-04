@@ -214,6 +214,19 @@ class Budget:
     lora_alpha: int = -1
     lora_dropout: float = -1.0
 
+    # ── the knobs that used to be UNPINNABLE literals ──────────────────────
+    #
+    # Each of these was a constant in build_config (or an env var), which made
+    # a bundle unable to carry them: the fingerprinted value changed what the
+    # build produces, and no recipe key could write it down. -1 / empty means
+    # "the historical default stands", so every existing recipe keeps meaning
+    # exactly what it meant.
+    lr_lora: float = -1.0             # -1 = 2e-4
+    specialist_save_steps: int = -1   # -1 = 200
+    seed: int = -1                    # -1 = 42
+    packing_strategy: str = ""        # "" = wrapped
+    target_modules: List[str] = field(default_factory=list)  # [] = the three MLP projections
+
 
 @dataclass
 class MoE:
@@ -306,6 +319,14 @@ class Runtime:
     # KV cache, so it is a deliberate choice, not something to raise idly.
     vllm_max_len: int = 0
     hardware_tier: str = "xavier"  # nano | xavier | spark
+
+    # ── the knobs that used to be UNPINNABLE ────────────────────────────────
+    # None means "the environment may decide" (MSMOE_UNSLOTH / MSMOE_GRAD_CKPT,
+    # folded in under --env-wins) or "the historical default stands".
+    use_unsloth: Optional[bool] = None
+    gradient_checkpointing: Optional[bool] = None
+    attn_impl: str = ""              # "" = sdpa
+    vllm_quantization: Optional[str] = None
     # WHERE llama.cpp LIVES. Previously env-only (MSMOE_LLAMA_CPP), which
     # makes the one path most likely to differ per box the one thing a recipe
     # could not carry - so a recipe you hand someone else silently exports
@@ -357,6 +378,10 @@ class Corpus:
     # parser and silently ignored - which is worse than rejecting it, because
     # the run then fails for a reason the setting was meant to prevent.
     max_shards: int = -1
+    # Tokens-per-character estimate used when sizing a corpus before it is
+    # collected. UNPINNABLE for the bundle's whole life; -1 = the historical
+    # 3.2.
+    chars_per_token_est: float = -1.0
 
 
 @dataclass
@@ -1208,6 +1233,18 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
     if bud.lora_dropout != -1 and not (0.0 <= bud.lora_dropout <= 1.0):
         errs.append(f"budget.lora_dropout must be -1 or in [0, 1], got "
                     f"{bud.lora_dropout}")
+    # The formerly-unpinnable knobs: -1/empty is "the historical default",
+    # anything else must at least be arithmetically sane.
+    if bud.lr_lora != -1 and bud.lr_lora <= 0:
+        errs.append(f"budget.lr_lora must be -1 (2e-4) or > 0, got {bud.lr_lora}")
+    if bud.specialist_save_steps != -1 and bud.specialist_save_steps < 1:
+        errs.append(f"budget.specialist_save_steps must be -1 (200) or >= 1, "
+                    f"got {bud.specialist_save_steps}")
+    if bud.target_modules and len(set(bud.target_modules)) != len(bud.target_modules):
+        errs.append(f"budget.target_modules has duplicates: {bud.target_modules}")
+    if rec.corpus.chars_per_token_est != -1 and rec.corpus.chars_per_token_est <= 0:
+        errs.append(f"corpus.chars_per_token_est must be -1 (3.2) or > 0, got "
+                    f"{rec.corpus.chars_per_token_est}")
     # 0 IS UNBOUNDED HERE, AND REFUSING IT LOCKED THE FEATURE SHUT. `0` means
     # "as far as the engine window allows": it is what _resolve_max_new turns
     # into None, what the vLLM teacher passes as max_tokens=None, what
