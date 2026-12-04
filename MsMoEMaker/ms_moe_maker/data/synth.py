@@ -106,7 +106,7 @@ def collect_corpus(config, languages: Optional[List[str]] = None,
     # ── 1. Handle recipe sources (kind=hf, kind=local) ────────────────────
     for expert_name, src in sources.items():
         safe = safe_map.get(expert_name, cfg.safe_name(expert_name))
-        out_path = f"{config.data_root}/{safe}_code.jsonl"
+        out_path = os.path.join(config.data_root, f"{safe}_code.jsonl")
 
         # reasoning: true GENERATES reasoning traces instead of scraping. Skip
         # here — generate_reasoning_traces handles it in the synth stage.
@@ -696,7 +696,7 @@ def _collect_from_shards(languages: List[str], config,
     # A file below the floor is treated as absent: that language re-collects.
     ready = {}
     for l in languages:
-        p = f"{config.data_root}/{safe_map[l]}_code.jsonl"
+        p = os.path.join(config.data_root, f"{safe_map[l]}_code.jsonl")
         if config.force or not os.path.exists(p) or os.path.getsize(p) <= 0:
             continue
         with open(p) as fh:
@@ -974,7 +974,7 @@ def _collect_from_shards(languages: List[str], config,
     paths = {}
     for lang in languages:
         safe = safe_map[lang]
-        out_path = f"{config.data_root}/{safe}_code.jsonl"
+        out_path = os.path.join(config.data_root, f"{safe}_code.jsonl")
         tmp_path = out_path + ".partial"
         with open(tmp_path, "w", encoding="utf-8") as fh:
             for s_ in buckets[lang][:config.num_code_samples]:
@@ -1026,7 +1026,7 @@ def generate_agent_traces(config, callback=None,
 
     target = n if n is not None else config.num_agent_samples
 
-    out_path = f"{config.data_root}/{expert_name}_code.jsonl"
+    out_path = os.path.join(config.data_root, f"{expert_name}_code.jsonl")
     if not config.force and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
         print(f"[skip] agent dataset already present at {out_path}")
         return out_path
@@ -1642,7 +1642,7 @@ def generate_domain_traces(config, expert_name, callback=None,
 
     if n is None:
         n = config.num_agent_samples
-    out_path = f"{config.data_root}/{expert_name}_code.jsonl"
+    out_path = os.path.join(config.data_root, f"{expert_name}_code.jsonl")
     if not config.force and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
         print(f"[skip] domain traces already present at {out_path}")
         return out_path

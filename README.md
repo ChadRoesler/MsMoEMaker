@@ -1,6 +1,6 @@
 # Ms.MoE Maker
 
-**Multi-Specified Mixture of Experts.** Five deliberate experts instead of a
+**Manually-Specified Mixture of Experts.** Five deliberate experts instead of a
 hundred lottery tickets.
 
 The design thesis is the inverse of a frontier MoE. Instead of training many

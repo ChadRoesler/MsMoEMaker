@@ -383,7 +383,7 @@ class ARA(Modifier[Parameters]):
                         loss = optimizer.step(closure)
                         if self.settings.print_loss:
                             print(
-                                f"\[{layer_index}/{component}/{module_index}] Step: {step + 1}, Loss: {loss.item():.6f}"
+                                f"\\[{layer_index}/{component}/{module_index}] Step: {step + 1}, Loss: {loss.item():.6f}"
                             )
 
                     # Free the gradient buffers accumulated during optimization.

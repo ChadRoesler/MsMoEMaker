@@ -1,4 +1,4 @@
-"""Ms.MoE - Multi-Specified Mixture of Experts.
+"""Ms.MoE - Manually-Specified Mixture of Experts.
 
 Five deliberate experts instead of a hundred lottery tickets. The design thesis
 is the INVERSE of a frontier MoE: hand-assign the domains so every expert has a
