@@ -442,6 +442,13 @@ class Router:
     # of the time while the other two took 42.5% each, and nobody could change
     # that from a recipe.
     agent_mix_fraction: float = -1.0
+    # Share of the router mix held OUT of training to fit the gate's
+    # temperature (see train/gatecal.py): the gate's softmax confidence runs
+    # hot after training, and one scalar T - baked into the gate weights as
+    # W/T, a plain rescale the GGUF export carries for free - makes the
+    # probabilities honest. 0 disables; the fitted T and the before/after ECE
+    # land in router_calibration.json and the eval report.
+    gate_calib_fraction: float = 0.1
 
 
 @dataclass
@@ -1334,6 +1341,10 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
     if r.agent_mix_fraction != -1 and not (0.0 <= r.agent_mix_fraction <= 1.0):
         errs.append(f"router.agent_mix_fraction must be -1 or in [0, 1], got "
                     f"{r.agent_mix_fraction}")
+    if not 0.0 <= r.gate_calib_fraction <= 0.5:
+        errs.append(f"router.gate_calib_fraction must be in [0, 0.5], got "
+                    f"{r.gate_calib_fraction} - more than half the mix held "
+                    f"out leaves the gate nothing to train on")
 
     if m.experts_per_tok < 1:
         errs.append(f"moe.experts_per_tok must be >= 1, got {m.experts_per_tok}")

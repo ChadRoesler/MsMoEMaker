@@ -768,6 +768,7 @@ class PipelineConfig:
     lr_router: float = 1e-4
     router_aux_loss_coef: float = 0.02
     router_epochs: float = 1.0
+    gate_calib_fraction: float = 0.1
 
     # MoE
     experts_per_tok: int = 2
@@ -1503,6 +1504,7 @@ def build_config(recipe, force: bool = False,
         router_batch=_knob(recipe.router.batch, 8),
         router_accum=_knob(recipe.router.accum, 1),
         router_epochs=_knob(recipe.router.epochs, 1.0),
+        gate_calib_fraction=_knob(recipe.router.gate_calib_fraction, 0.1),
         lr_router=_knob(recipe.router.lr, 1e-4),
         router_aux_loss_coef=_knob(recipe.router.aux_loss_coef, 0.02),
         # MoE

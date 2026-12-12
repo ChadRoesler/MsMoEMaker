@@ -1,0 +1,225 @@
+# THE FULL-KIT GAUNTLET - everything said out loud.
+#
+# The everything gauntlet at FULL expert width, with the new knobs this
+# recipe exists to exercise:
+#   * the formerly-unpinnable knobs said OUT LOUD in the budget/runtime/
+#     corpus blocks - every one at its historical default, now pinned, so a
+#     bundle carries them and an upgrade cannot silently move them.
+#   * router.gate_calib_fraction: 0.1 - the gate's temperature is fitted on
+#     held-out mix rows and baked in as W/T. Watch for:
+#       gate temperature T (ECE before -> after)
+#     then run `ms-moe-maker eval <recipe>` and read the GATE CALIBRATION
+#     section: ECE buckets, the fitted T, and the line saying how many
+#     tokens were routed below 0.6 confidence (where top-3 would have
+#     spent extra expert compute).
+#   * moe.expert_ffn_width: 1.0 written EXPLICITLY - it is the default, and
+#     saying it out loud is the point. This recipe is the 1.0 baseline the
+#     narrow variants (0.5, 0.25) compare against; dense_layers stays.
+#
+# THE DELTA HANDOFF - the whole reason the adapters are now saved:
+#   ms-moe-maker deltas recipe.gauntlet-fullkit-0.5B.yaml
+#   ms-moe-maker bundle recipe.gauntlet-fullkit-0.5B.yaml --deltas
+#   ms-moe-maker deltas gauntlet-fullkit-runs/0.5B/msmoe_deltas --materialize --gguf
+#   (materialize needs the [train] extra; it re-derives the SAME MoE and
+#    verify_stitch must come back clean)
+#
+#   ms-moe-maker validate recipe.gauntlet-fullkit-0.5B.yaml
+#   ms-moe-maker build recipe.gauntlet-fullkit-0.5B.yaml --plan --offline
+#
+# BOX NEEDS: ./gauntlet_notes must exist and hold >= ~4,000 .txt files
+# (preflight refuses if it is missing; the corpus floor refuses if it is too
+# small). Generate it:  for i in $(seq 1 5000); do printf 'note %s\n' $i >
+# gauntlet_notes/note_$i.txt; done
+# llama.cpp for the export stage (or accept the warned skip - which now
+# records WARNED, not done, in the manifest Theatre paints from).
+schema_version: 1
+name: gauntlet-fullkit-0.5B
+size: 0.5B
+base_kind: nonreasoning       # the base does NOT reason; two experts will anyway
+# BYOM: to bring your own base later, name it outright and drop base_kind:
+# base: <your-hf-model-id>
+
+roots:                        # tier 2: the roots block now actually decides
+  data: gauntlet-data/{size}          # SHARED with the other gauntlets -
+                                      #   corpora collect once, every variant
+                                      #   reuses them
+  output: gauntlet-fullkit-runs/{size}   # OWN root: the width comparison is
+                                      #   per-run, and a shared run dir would
+                                      #   collide with the baseline gauntlet
+
+experts:
+  # kind=stack, with the per-source shard cap (tier 2) and per-expert token
+  # budget (tier 2). The shard scan is shared across both stack experts.
+  - name: python
+    source: 
+      kind: stack
+      language: Python
+      max_shards: 25
+    tokens: 12_000_000
+  - name: csharp
+    source: 
+      kind: stack
+      language: C#
+    tokens: 12_000_000
+  # kind=hf - the dedicated dataset collector.
+  - name: powershell
+    source: 
+      kind: hf
+      repo: adamo1139/powershell_thestack
+      text_field: content
+    tokens: 12_000_000
+  - name: shell
+    source: 
+      kind: stack
+      language: Shell
+    tokens: 12_000_000
+  - name: docs
+    source: 
+      kind: gh
+      repo: rcvd/interconnected-markdown
+      glob: "files/**/*.md"
+  # kind=local - offline notes. Preflight checks this path BEFORE anything
+  # expensive (tier 3/4); see the header for how to fill it.
+  - name: notes
+    source: 
+      kind: local
+      path: ./gauntlet_notes
+# Synth shape #1: a plain domain expert - the teacher writes D&D lore, no
+# think block, no tool calls.
+  - name: lore
+    source:
+      kind: synth
+      teacher: Qwen/Qwen2.5-7B-Instruct
+      templates: dnd
+      examples: 250
+
+
+# Synth shape #2: the MCP tool-call expert. A mapping (even one that changes
+# nothing but the name) exercises the parse path; the box's defaults fill the
+# teacher.
+tools_expert: 
+  name: agentcore
+  examples: 10000
+
+# Synth shape #3: the ROSTER reasoning expert, injected by flag rather than
+# written into `experts:`.
+#
+# THE UNDILUTED ROSTER SHAPE. Its questions are drawn across every other
+# expert's domain (Python, C#, PowerShell, docs, notes, lore - not itself,
+# not agentcore), so it learns the register of deliberation instead of one
+# subject. The DILUTED shape - `reasoning: true` on a domain expert - is
+# deliberately not exercised here; the roster shape is the one this recipe
+# exists to measure.
+reasoning_expert:
+  name: deliberation
+  examples: 2000               # per-expert trace count, like `lore` above
+
+abliterate:                   # tier 5: the decensor pass, adapter export
+  enabled: true               #   exercises the "adapter is loadable" fix
+  n_trials: 200                #   the full study: 200 Optuna trials
+  seed: 42
+  trial_index: 0              #   deterministic: first Pareto-front trial
+  checkpoint_action: continue #   resume the study, never re-run it
+  quantization: none
+  export: adapter
+
+runtime:
+  hardware_tier: spark
+  load_in_4bit: false         # explicit False: the Optional sentinel (tier 3)
+  alloc_conf: "expandable_segments:True"   # the 106.6GB lever, applied on the DEFAULT path now (tier 2/4)
+  use_vllm: true
+  vllm_max_len: 4096
+  # THE FORMERLY-SILENT TOGGLES, SAID OUT LOUD. Explicit False beats the
+  # environment (MSMOE_UNSLOTH / MSMOE_GRAD_CKPT) - the recipe is the
+  # document; the ladder says so.
+  use_unsloth: false
+  gradient_checkpointing: false
+  attn_impl: sdpa
+
+budget:
+  target_steps: 600           # a shakedown, not a result
+  max_seq_length: 2048
+  lora_r: 64                  # recipe-first rank (tier 3 sentinel fix)
+  lora_alpha: 32
+  lora_dropout: 0.05
+  warmup_ratio: 0.1           # tier 4: warmup now recomputed from REAL steps
+  warmup_floor: 12
+  collect_headroom: 1.5
+  # THREE LOOPS, THREE CEILINGS, and the last run is why. teacher_max_new used
+  # to be read by the agent loop AND the domain loop, so sizing it for the tool
+  # calls starved lore: 490 of 740 domain generations discarded at 512. That
+  # does not shorten a corpus, it keeps whatever was short enough to fit - and
+  # the eval reported it as NO ROUTER SIGNAL, which was true and did not say
+  # upstream of what.
+  teacher_max_new: 512              # fallback only now; each loop has its own
+  agent_teacher_max_new: 512        # fine here: 1 cut short in 10,187
+  domain_teacher_max_new: 2048      # THE STARVED ONE - 66% cut short at 512
+  reasoning_teacher_max_new: 4096   # 0.4% cut short; already right
+  teacher_tell_budget: true         # ask it to fit. Costs nothing, bounds nothing
+  # A NET, NOT A CRUTCH. This box can raise ceilings, so it does not need the
+  # permissive policy: answer-only finishes a generation whose ANSWER was cut
+  # and never invents a reasoning boundary the teacher did not choose. It can
+  # only help. Flip to close-and-answer when the budget is the constraint.
+  teacher_overrun: answer-only
+  # THE FORMERLY-SILENT NUMBERS, PINNED. These were literals in build_config
+  # until they got recipe keys - every one here is the historical default,
+  # now said out loud so a bundle carries it and an upgrade cannot move it
+  # under you.
+  lr_lora: 2e-4
+  seed: 42
+  specialist_save_steps: 200
+  packing_strategy: wrapped
+  target_modules: [gate_proj, up_proj, down_proj]
+
+corpus:
+  min_samples: 300            # will be derived UP; watch it say so
+  max_samples: 32000
+  synth_samples: 500          # the run-wide trace default; source.examples
+                              #   overrides it per expert
+  per_repo_cap: 20
+  router_mix_total: 16000     # half the prod mix: smaller derived floor
+  chars_per_token_est: 3.2    # the corpus-size estimate, formerly a literal
+
+router:
+  epochs: 2.0                 # cheapest way to buy router steps
+  batch: 8
+  accum: 1
+  aux_loss_coef: 0.02
+  agent_mix_fraction: 0.15
+  gate_calib_fraction: 0.1    # fit the gate's temperature on held-out rows;
+                              #   W/T baked into the gate, ECE into
+                              #   router_calibration.json and the eval report
+
+moe:
+  experts_per_tok: 2
+  router_init: random
+  router_init_std: 0.03       # tier 2: now flows to stitch AND verify
+  norm_topk_prob: true
+  shared_expert_gate_fill: 0.05   # tier 2: was hardcoded 0.02
+  dense_layers: [0, 1]            # keep the first two layers dense
+  expert_ffn_width: 1.0           # full width, said out loud - the baseline
+                                  #   the 0.5 and 0.25 variants measure against
+
+gates:
+  experts: auto               # divergence + the cross-domain loss matrix
+                              #   (now fed by {name}_reasoning.jsonl too)
+  main_evals: skip            # run `ms-moe-maker eval` yourself afterwards
+
+smoke:                        # tier 2: the build's smoke honours this block
+  prompt: "Describe a dragon in one sentence."
+  tokens: 32
+  timeout: 120
+  # script: ./smoke_me.py     # optional: replaces llama-cli entirely; the
+                              #   script gets the GGUF path as argv[1]
+
+eval:
+  mode: all
+  num_samples: 16
+  held_out_fraction: 0.15     # one resolved number everywhere (tier 3)
+  dead_threshold: 1.2
+  # WAS THE AUTOMATIC 1024, AND IT WAS NOT ENOUGH. Sixteen of sixteen
+  # generations ran the full budget on five separate experts, so every score in
+  # those rows was computed on an amputated answer and `reasoned` was a lower
+  # bound being read as a measurement. 3072 covers a think block and the answer
+  # after it; read capped_generations to find out whether it was enough.
+  max_new_tokens: 3072

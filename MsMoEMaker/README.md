@@ -418,6 +418,7 @@ budget's step count is the lever that actually moves enrichment.
 | `lr` | 1e-4 | How big a correction the gate makes each step. Too high and it slams onto one expert; too low and it never leaves the noise it started from. |
 | `aux_loss_coef` | 0.02 | How hard the gate is pushed to spread traffic instead of collapsing onto one expert. Mixtral's value, kept because lowering it bought nothing measurable and spent margin against collapse. |
 | `agent_mix_fraction` | 0.15 | Share of the router's mix taken from generated (synth) experts. The rest split what is left, evenly. |
+| `gate_calib_fraction` | 0.1 | Share of the mix held **out** of training to fit the gate's temperature — one scalar that makes the softmax confidence honest, baked into the gate weights as a plain `W/T` rescale (the GGUF carries it for free). `0` disables; the fit and its before/after ECE land in `router_calibration.json` and the eval report's GATE CALIBRATION section. |
 
 The number that actually governs the gate is **steps**, and steps are not a
 knob — they're arithmetic:

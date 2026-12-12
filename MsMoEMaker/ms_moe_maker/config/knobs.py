@@ -418,6 +418,13 @@ KNOBS: Dict[str, Knob] = {
         "Share of the router's mix taken from generated (synth) experts. The "
         "rest split what is left, evenly.",
         readme="router.agent_mix_fraction"),
+    "gate_calib_fraction": Knob(
+        "Share of the router mix held out to fit the gate's temperature - "
+        "one scalar, baked into the gate weights as a plain rescale, that "
+        "makes the softmax confidence honest. 0 disables; the fit and the "
+        "before/after ECE land in router_calibration.json and the eval "
+        "report.",
+        readme="router.gate_calib_fraction"),
     "router_batch": Knob(
         "Rows the gate sees at once. Must be more than 1: the load-balancing "
         "loss needs several domains in one batch to mean anything, and at 1 "

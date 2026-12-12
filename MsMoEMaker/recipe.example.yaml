@@ -89,6 +89,14 @@ size: auto
 #   # MoE's weight; the gauntlet finds the knee. Refuses dense_layers.
 #   expert_ffn_width: 1.0
 #
+# router:
+#   epochs: 1.0
+#   batch: 8
+#   accum: 1
+#   # Share of the mix held out to fit the gate's temperature, so the
+#   # softmax confidence the eval reports is honest. 0 disables.
+#   gate_calib_fraction: 0.1
+#
 # gates:
 #   base_evals: auto
 #   main_evals: manual

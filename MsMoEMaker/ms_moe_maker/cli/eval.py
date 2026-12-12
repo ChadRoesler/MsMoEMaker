@@ -247,6 +247,30 @@ def _print_eval_report(report):
                   f"(uniform would be {unif:.3f}, top-{k} maximum is "
                   f"{ceiling:.3f}){note}")
 
+        # GATE CALIBRATION - does the reported confidence mean what it says?
+        # ECE per bucket, the router stage's fitted temperature beside it,
+        # and the uncertainty line: the tokens a top-3 policy would have
+        # spent extra expert compute on. The knob for that policy is plain
+        # experts_per_tok; this line is the measurement that justifies it.
+        calib = routing.get("calibration") or {}
+        if calib.get("n"):
+            print(f"\n  GATE CALIBRATION  (ECE {calib.get('ece', 0):.3f} over "
+                  f"{calib.get('n')} sources; lower is more honest)")
+            if routing.get("fitted_temperature") is not None:
+                print(f"    router stage fitted T = "
+                      f"{routing.get('fitted_temperature'):.3f} "
+                      f"(ECE after fit {routing.get('fitted_ece_after', 0):.3f})")
+            print(f"    {'confidence':>12} {'sources':>8} {'hit rate':>9}")
+            for row in calib.get("buckets") or []:
+                print(f"    {row['bucket']:>12} {row['n']:>8} "
+                      f"{row['mean_hit_rate']:.3f}")
+            rate = routing.get("uncertain_token_rate")
+            if rate is not None:
+                thresh = routing.get("uncertain_conf_threshold", 0.6)
+                print(f"    {rate * 100:.1f}% of tokens routed below "
+                      f"{thresh:.1f} confidence - those are the tokens a "
+                      f"top-3 policy would have spent extra expert compute on")
+
         # DOES THE GATE HAND OFF AT `</think>`? The pooled table above cannot
         # say - it averages the whole sequence, so a relay and a duet print the
         # same row. THE DELTA IS THE FINDING, so the delta gets a column of its

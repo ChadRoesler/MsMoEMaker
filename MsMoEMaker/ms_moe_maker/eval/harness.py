@@ -43,6 +43,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..config import pipeline as cfg_module
 from ..run import stages as st
 from ..run import manifest as mf
+from ..train.gatecal import UNCERTAIN_CONFIDENCE, _calibration_summary
 from .record import ERROR, FAIL, PASS, UNMEASURABLE
 
 
@@ -723,6 +724,14 @@ def probe_router_discrimination(moe_dir: str,
     # One-element lists so the inner loop can accumulate without `nonlocal`.
     conf_sum = [0.0]
     conf_n = [0]
+    # CALIBRATION CAPTURE - the same selections, kept per source instead of
+    # pooled. conf_by_src pairs each probe's mean top-k mass with whether the
+    # gate actually chose that probe's own expert (avg[s][s] later), which is
+    # the ECE pairing; uncertain_by_src counts the tokens the gate was NOT
+    # sure about, for the "top-3 would have fired on X%" line.
+    conf_by_src: Dict[str, float] = {}
+    conf_by_n: Dict[str, int] = {}
+    uncertain_by_src: Dict[str, int] = {}
 
     trained_on = trained_on or set()
 
@@ -998,6 +1007,16 @@ def probe_router_discrimination(moe_dir: str,
                 # the signature.
                 conf_sum[0] += float(top.values.sum())
                 conf_n[0] += int(top.values.numel())
+                # Per-token mass for the calibration pairing: confidence is
+                # the mass on the chosen experts, and the outcome is whether
+                # the probe's OWN expert is among them - pooled per source
+                # later, which is the same question the ECE asks.
+                mass = top.values.sum(dim=-1)
+                conf_by_src[s] = conf_by_src.get(s, 0.0) + float(mass.sum())
+                conf_by_n[s] = conf_by_n.get(s, 0) + int(mass.numel())
+                uncertain_by_src[s] = (uncertain_by_src.get(s, 0)
+                                       + int((mass < UNCERTAIN_CONFIDENCE)
+                                             .sum()))
         if callback:
             callback("eval.routing", "running", f"routed {s}")
 
@@ -1119,6 +1138,18 @@ def probe_router_discrimination(moe_dir: str,
     weak = [n_ for n_, e in experts.items()
             if e["enrichment"] < dead_threshold or e["outranked"]]
 
+    # The router stage's own calibration record, if it wrote one - quoted in
+    # the report so the train-time fit and the eval-time measurement sit on
+    # the same page. Absent = the build predates calibration or disabled it.
+    _fitted_temperature = {}
+    _cal_path = os.path.join(moe_dir, "router_calibration.json")
+    if os.path.isfile(_cal_path):
+        try:
+            with open(_cal_path, encoding="utf-8") as _fh:
+                _fitted_temperature = json.load(_fh)
+        except (OSError, ValueError):
+            _fitted_temperature = {}
+
     return {
         "status": FAIL if (weak or mean_js < 1e-3) else PASS,
         "reason": ((f"{len(weak)} expert(s) below {dead_threshold}x enrichment "
@@ -1159,6 +1190,21 @@ def probe_router_discrimination(moe_dir: str,
         # saturated and the softmax has stopped being a distribution.
         "mean_gate_confidence": (conf_sum[0] / conf_n[0]) if conf_n[0] else None,
         "uniform_confidence": 1.0 / E if E else None,
+        # THE CALIBRATION REPORT. Confidence vs hit rate per source, bucketed,
+        # plus the uncertainty line: how many tokens were routed below the
+        # confidence threshold - those are the tokens a top-3 policy would
+        # have spent extra expert compute on. The fitted temperature (from the
+        # router stage's router_calibration.json) is quoted beside it so the
+        # train-time and eval-time numbers can be compared.
+        "calibration": _calibration_summary(
+            (conf_by_src[s] / max(conf_by_n[s], 1), avg[s].get(s, 0.0))
+            for s in src_names if conf_by_n.get(s)),
+        "uncertain_token_rate": (
+            sum(uncertain_by_src.values())
+            / max(sum(conf_by_n.values()), 1)),
+        "uncertain_conf_threshold": UNCERTAIN_CONFIDENCE,
+        "fitted_temperature": (_fitted_temperature or {}).get("temperature"),
+        "fitted_ece_after": (_fitted_temperature or {}).get("ece_after"),
         # Sources probed as RAW TEXT because that is how the router trained on
         # them. Reported so a reader can see which columns were built which
         # way rather than assuming one format across the table.

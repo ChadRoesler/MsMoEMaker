@@ -250,11 +250,24 @@ def train_router(config, safe_names: List[str],
             if short <= 0:
                 break
 
-    # Build mixed dataset
+    # Build mixed dataset. The calibration holdout is peeled off the SAME
+    # draw, before the shuffle: gate_calib_fraction of each source's quota
+    # never reaches the trainer, so the temperature fit below sees rows the
+    # gate has not memorised. Same rng flow either way, so a change to the
+    # knob changes the mix deterministically - it is fingerprinted for
+    # exactly that reason.
     mixed = []
+    calib_rows = []
     for n in pools:
-        mixed.extend({"text": t, "src": n} for t in rng.sample(pools[n], take[n]))
+        rows = rng.sample(pools[n], take[n])
+        n_calib = round(len(rows) * config.gate_calib_fraction)
+        if n_calib:
+            calib_rows.extend({"text": t, "src": n} for t in rows[:n_calib])
+        mixed.extend({"text": t, "src": n} for t in rows[n_calib:])
     rng.shuffle(mixed)
+    if calib_rows:
+        print(f"   held out {len(calib_rows)} rows for gate temperature "
+              f"calibration")
 
     print(f"   router mix ({len(mixed)} rows, target {config.router_mix_total}):")
     for n in sorted(take, key=lambda k: -take[k]):
@@ -344,9 +357,60 @@ def train_router(config, safe_names: List[str],
     print("   starting router training...")
     trainer.train()
 
+    # CALIBRATE THE GATE, THEN SAVE. A freshly trained gate's confidence
+    # runs hot - logits grow during training, so the softmax mass overstates
+    # how sure the router is. ONE scalar T, fitted on the rows held out
+    # above, rescales the gate weights (W <- W/T) so the probabilities mean
+    # what they report. The rescale is weight-only - no new tensors, no
+    # config keys - so the GGUF export carries the calibrated gate with no
+    # engine changes. The fit and the ECE before/after land in
+    # router_calibration.json for the eval report to quote.
+    fit_T = None
+    if calib_rows:
+        from ..train.gatecal import fit_temperature
+
+        moe.eval()
+        expert_index = {n: i for i, n in enumerate(config.expert_names)}
+        calib_pairs = []
+        with torch.no_grad():
+            for row in calib_rows:
+                text = format_fn(row)
+                enc = tokenizer(text, truncation=True,
+                                max_length=config.max_seq_length,
+                                return_tensors="pt").to(moe.device)
+                out = moe(**enc, output_router_logits=True)
+                layer_logits = [l.float()
+                                for l in (getattr(out, "router_logits", None)
+                                          or ())
+                                if l is not None]
+                if not layer_logits:
+                    continue
+                mean = torch.stack([l.mean(dim=0)
+                                    for l in layer_logits]).mean(dim=0)
+                calib_pairs.append((mean.tolist(), expert_index[row["src"]]))
+        if calib_pairs:
+            fit_T, ece_before, ece_after, n_rows = fit_temperature(
+                calib_pairs, config.experts_per_tok)
+            for _n, p in moe.named_parameters():
+                if p.requires_grad:
+                    p.data /= fit_T
+            print(f"   gate temperature {fit_T:.3f}  "
+                  f"(ECE {ece_before:.3f} -> {ece_after:.3f} "
+                  f"on {n_rows} held-out rows)")
+
     # Save
     moe.save_pretrained(out_dir)
     tokenizer.save_pretrained(out_dir)
+
+    if fit_T is not None:
+        with open(os.path.join(out_dir, "router_calibration.json"),
+                  "w", encoding="utf-8") as fh:
+            json.dump({"schema_version": 1, "temperature": fit_T,
+                       "n_rows": n_rows, "ece_before": ece_before,
+                       "ece_after": ece_after,
+                       "top_k": config.experts_per_tok},
+                      fh, indent=2)
+            fh.write("\n")
 
     print(f"🎉 Router-trained MoE saved to {out_dir}")
     return out_dir
