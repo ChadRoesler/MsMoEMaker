@@ -806,9 +806,21 @@ into `<output_root>/msmoe_deltas` (or `--out DIR`): per-expert adapters, the
 gate tensors, the stitcher's provenance stamp, and a stamped recipe, all
 sha256-stamped in a manifest. Packing is torch-free; the specialists train at
 full width and the adapters are saved beside the merged weights, so nothing
-else in the pipeline changes. Re-deriving the MoE from the archive
-(`materialize`) ships separately — until then the archive is the compact
-handoff form, and the run directory remains the buildable one.
+else in the pipeline changes.
+
+`ms-moe-maker deltas ./msmoe_deltas --materialize` re-derives the trained MoE
+from the archive by running the same code the build ran: re-merge each
+specialist (base + adapter), re-stitch, `verify_stitch`, apply the archived
+router gates. The trust story has three proofs and one honest boundary: the
+`build_id` round-trip proves the inputs match, the recorded peft/transformers
+versions prove the merge math matches (mismatched or unrecorded versions are
+**refused** before anything is loaded), and `verify_stitch` proves the splice
+— the re-merged weights themselves are not bit-compared against the original
+build's, because those were never packed.
+
+`ms-moe-maker bundle recipe.yaml --deltas` folds the archive into the bundle
+zip under `data/deltas/`, so one file carries the recipe and the compact
+weights together.
 
 ## Preflight
 

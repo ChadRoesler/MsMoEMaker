@@ -169,11 +169,16 @@ def _collect_provenance(config, dest: str, files: Dict[str, str]) -> None:
 def _stamped_recipe(recipe_path: str, config) -> str:
     """The same stamped recipe `bundle` writes - every default filled in -
     so the far box resolves the same fingerprint this run did."""
+    import yaml
+
     from ..bundle import stamp as stamper
     from ..config.pipeline import build_fingerprint
 
     with open(recipe_path, encoding="utf-8") as fh:
-        raw = fh.read()
+        raw = yaml.safe_load(fh) or {}
+    if not isinstance(raw, dict):
+        raise RuntimeError(
+            f"{recipe_path} does not contain a recipe mapping")
     stamped, marks = stamper.stamp(raw, config)
     text = stamper.render(stamped, marks,
                           header="# stamped by deltas - every default in")

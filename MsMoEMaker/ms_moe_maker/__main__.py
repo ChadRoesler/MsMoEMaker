@@ -475,10 +475,20 @@ def main(argv=None):
                     help="bundle: where to write the .zip "
                          "(default: <recipe name>.zip). deltas: where to "
                          "write the archive (default: <output_root>/msmoe_deltas)")
+    ap.add_argument("--materialize", action="store_true",
+                    help="deltas: re-derive the trained MoE from an archive "
+                         "instead of packing one (the positional is the "
+                         "archive dir). Needs the [train] extra.")
+    ap.add_argument("--gguf", action="store_true",
+                    help="deltas --materialize: also run the GGUF export "
+                         "after re-deriving")
     ap.add_argument("--with-data", dest="with_data", action="store_true",
                     help="bundle: include the synth corpora. Off by default "
                          "because a corpus runs to gigabytes and a surprise "
                          "download is a worse gift than a small bundle.")
+    ap.add_argument("--deltas", action="store_true",
+                    help="bundle: include the delta archive (base + adapters "
+                         "+ trained router gate) under data/deltas/")
     ap.add_argument("--notes", default=None,
                     help="bundle: a markdown file to carry along - what this "
                          "recipe is for, what you already tried, which knob "

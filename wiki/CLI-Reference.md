@@ -128,7 +128,13 @@ decide.
 
 ```bash
 ms-moe-maker bundle recipe.yaml
+ms-moe-maker bundle recipe.yaml --with-data --deltas
 ```
+
+`--deltas` folds the delta archive (base + adapters + trained router gate)
+into the zip under `data/deltas/` and records its manifest in `bundle.json`,
+so one file hands over the recipe AND the compact weights — the far box can
+materialize straight out of the bundle.
 
 It will not pretend about the part it cannot fix. Four fingerprint fields
 have no recipe key at all — the three code-prompt lists and the `--dryrun`
@@ -137,22 +143,30 @@ manifest so the far side can diff them. See `knobs.UNPINNABLE`.
 
 ### `deltas`
 
-Pack a finished build's compact form: base + one LoRA adapter per expert +
-the trained router gate, with the provenance stamp and a stamped recipe.
+Pack a finished build's compact form, or re-derive the trained MoE from it.
 
 ```bash
 ms-moe-maker deltas recipe.yaml            # -> <output_root>/msmoe_deltas
 ms-moe-maker deltas recipe.yaml --out DIR
+ms-moe-maker deltas ./msmoe_deltas --materialize        # needs [train]
+ms-moe-maker deltas ./msmoe_deltas --materialize --gguf
 ```
 
-The specialists train at full width and save their adapters beside the
-merged weights, so the archive holds the rank-r form of the same weights the
-stitch splices. Packing is torch-free (safetensors' numpy API); re-deriving
-the MoE from the archive (`materialize`) ships separately.
+The archive is base + one LoRA adapter per expert + the trained router gate,
+plus the provenance stamp and a stamped recipe, every file sha256-stamped in
+the manifest. The specialists train at full width and save their adapters
+beside the merged weights, so the archive holds the rank-r form of the same
+weights the stitch splices. Packing is torch-free (safetensors' numpy API).
 
-Exit codes: `0` packed; `2` the run is missing something an archive needs
-(adapters, router gate, provenance stamp — named in the message); `3` the
-run has no specialists at all.
+Materializing re-merges, re-stitches, verifies, and applies the archived
+gates — and refuses before loading anything when the archive is tampered
+(sha mismatch), its merge versions are unrecorded or not installed (peft /
+transformers), or its stamped recipe no longer resolves to the recorded
+`build_id` and base model.
+
+Exit codes: `0` packed/materialized; `2` the run or archive is missing
+something it needs (named in the message); `3` packing found no specialists
+at all.
 
 ## Global flags
 

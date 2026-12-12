@@ -175,3 +175,154 @@ def test_pack_survives_repacking(tmp_path, monkeypatch, capsys):
     manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["experts"] == ["a", "b"]
     assert not (tmp_path / "msmoe_run_0.5B" / "msmoe_deltas.packing").exists()
+
+
+# ── materialize: the pre-torch refusals ─────────────────────────────────────
+
+def _pack_archive(tmp_path, monkeypatch, capsys):
+    """Pack a fake run with the version pins faked to 9.9.9, return the
+    archive dir."""
+    import ms_moe_maker.deltas.pack as pack_mod
+    monkeypatch.setattr(pack_mod, "_version", lambda pkg: "9.9.9")
+    monkeypatch.chdir(tmp_path)
+    _recipe(tmp_path)
+    _finished_run(tmp_path)
+    assert main(["deltas", "recipe.yaml"]) == 0, capsys.readouterr().out
+    return tmp_path / "msmoe_run_0.5B" / "msmoe_deltas"
+
+
+def test_validate_archive_accepts_a_clean_archive(tmp_path, monkeypatch, capsys):
+    """The whole pre-torch chain: manifest, shas, version pins, and the
+    stamped recipe resolving to the SAME build_id and base model."""
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
+    archive = _pack_archive(tmp_path, monkeypatch, capsys)
+    config = mat_mod.validate_archive(str(archive))
+    assert config.seed == 42
+    manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    from ms_moe_maker.config.pipeline import build_id
+    assert build_id(config) == manifest["build_id"]
+    assert config.base_model == manifest["base_model"]
+
+
+def test_validate_refuses_a_tampered_file(tmp_path, monkeypatch, capsys):
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
+    archive = _pack_archive(tmp_path, monkeypatch, capsys)
+    f = archive / "experts" / "a" / "adapter" / "adapter_config.json"
+    f.write_text('{"r": 8}', encoding="utf-8")
+    with pytest.raises(mat_mod.ArchiveRefused, match="sha256"):
+        mat_mod.validate_archive(str(archive))
+
+
+def test_validate_refuses_unrecorded_merge_versions(tmp_path, monkeypatch, capsys):
+    """An archive packed on a box that could not see peft records an empty
+    pin - and the materializer refuses it rather than re-merge with unknown
+    math."""
+    import ms_moe_maker.deltas.pack as pack_mod
+    monkeypatch.setattr(pack_mod, "_version", lambda pkg: "")
+    monkeypatch.chdir(tmp_path)
+    _recipe(tmp_path)
+    _finished_run(tmp_path)
+    assert main(["deltas", "recipe.yaml"]) == 0, capsys.readouterr().out
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
+    archive = tmp_path / "msmoe_run_0.5B" / "msmoe_deltas"
+    with pytest.raises(mat_mod.ArchiveRefused,
+                       match="does not record its peft version"):
+        mat_mod.validate_archive(str(archive))
+
+
+def test_validate_refuses_a_version_mismatch(tmp_path, monkeypatch, capsys):
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "1.2.3")
+    archive = _pack_archive(tmp_path, monkeypatch, capsys)   # pins 9.9.9
+    with pytest.raises(mat_mod.ArchiveRefused, match="peft version mismatch"):
+        mat_mod.validate_archive(str(archive))
+
+
+def test_validate_refuses_a_drifting_stamped_recipe(tmp_path, monkeypatch, capsys):
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
+    archive = _pack_archive(tmp_path, monkeypatch, capsys)
+    m = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    m["stamped_recipe"] = m["stamped_recipe"].replace("name: t", "name: t2")
+    (archive / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    with pytest.raises(mat_mod.ArchiveRefused, match="build_id"):
+        mat_mod.validate_archive(str(archive))
+
+
+def test_gate_coverage_is_checked_both_ways():
+    from ms_moe_maker.deltas.materialize import _check_gate_coverage
+    skel = ["model.layers.0.mlp.gate.weight", "model.layers.1.mlp.gate.weight",
+            "model.layers.0.mlp.gate_proj.weight"]
+    missing, extra = _check_gate_coverage(skel,
+                                          ["model.layers.0.mlp.gate.weight"])
+    assert missing == []
+    assert extra == ["model.layers.1.mlp.gate.weight"], (
+        "a skeleton gate the archive does not cover is a different router")
+    missing, extra = _check_gate_coverage(
+        skel, ["model.layers.0.mlp.gate.weight",
+               "model.layers.2.mlp.gate.weight"])
+    assert missing == ["model.layers.2.mlp.gate.weight"]
+    assert extra == ["model.layers.1.mlp.gate.weight"]
+
+
+def test_materialize_checks_before_it_imports_torch():
+    """validate_archive must run BEFORE the first torch import, so a bad
+    archive is refused on any machine - pinned at source level, since the
+    torch-ful path only runs on the train box."""
+    from ms_moe_maker.deltas import materialize as mat_mod
+    src = inspect.getsource(mat_mod.materialize)
+    assert src.index("config = validate_archive(archive)") < src.index(
+        "import torch"), "materialize must refuse bad archives before "
+    "importing torch"
+
+
+def test_the_cli_refuses_cleanly_without_torch(tmp_path, monkeypatch, capsys):
+    """The full pre-torch path through the CLI: a VALID archive still cannot
+    materialize on a box without the [train] extra, and it says so with exit
+    2 - not a traceback."""
+    try:
+        import torch  # noqa: F401
+        pytest.skip("torch present - the torch-ful path runs on the train box")
+    except ImportError:
+        pass
+    from ms_moe_maker.deltas import materialize as mat_mod
+    monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
+    archive = _pack_archive(tmp_path, monkeypatch, capsys)
+    rc = main(["deltas", str(archive), "--materialize"])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "[train] extra" in captured.out + captured.err
+
+
+# ── the bundle flag ─────────────────────────────────────────────────────────
+
+def test_bundle_carries_the_delta_archive(tmp_path, monkeypatch, capsys):
+    """bundle --deltas folds the archive into the zip under data/deltas/ and
+    records its manifest in bundle.json - the handoff form of the whole
+    story, recipe + deltas in one file."""
+    import zipfile
+
+    import ms_moe_maker.deltas.pack as pack_mod
+    monkeypatch.setattr(pack_mod, "_version", lambda pkg: "9.9.9")
+    monkeypatch.chdir(tmp_path)
+    _recipe(tmp_path)
+    _finished_run(tmp_path)
+    assert main(["bundle", "recipe.yaml", "--deltas"]) == 0, capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "delta archive included" in out
+
+    zpath = tmp_path / "t.zip"
+    assert zpath.is_file()
+    with zipfile.ZipFile(zpath) as zf:
+        names = zf.namelist()
+        assert "data/deltas/manifest.json" in names
+        assert "data/deltas/router/gates.safetensors" in names
+        assert "data/deltas/experts/a/adapter/adapter_model.safetensors" in names
+        meta = json.loads(zf.read("bundle.json"))
+        assert meta["deltas"]["experts"] == ["a", "b"]
+        assert meta["deltas"]["build_id"] == meta["build_id"], (
+            "the delta archive inside the bundle must be THE SAME build the "
+            "stamped recipe describes")

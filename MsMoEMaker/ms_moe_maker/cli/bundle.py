@@ -6,15 +6,15 @@ intentions and their defaults - same file, different model, no error anywhere.
 This resolves the recipe HERE and writes the answers back into it, so there is
 nothing left for the far box to decide.
 
-WHAT IT WILL NOT DO IS LIE ABOUT THE PART IT CANNOT FIX. Sixteen fingerprint
-fields have no recipe key at all - three come from environment variables,
-twelve are literals in build_config, one is a CLI flag - and they are printed,
-by name, every time. They also go into the manifest so the far side can diff
-them. See knobs.UNPINNABLE.
+WHAT IT WILL NOT DO IS LIE ABOUT THE PART IT CANNOT FIX. Four fingerprint
+fields have no recipe key at all - the three code-prompt lists and the
+--dryrun flag - and they are printed, by name, every time. They also go into
+the manifest so the far side can diff them. See knobs.UNPINNABLE.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -114,6 +114,37 @@ def _cmd_bundle(args):
                   f"({skipped / 1e6:.1f} MB). Add --with-data to bundle them.")
         data_dirs = []
 
+    # The delta archive rides along when asked for. Packed to a temp dir and
+    # folded into the zip under data/deltas/ - the same mechanism as the
+    # corpora - so the bundle's own manifest sha256s cover every adapter
+    # byte and the far side can materialize straight out of it. Refusals
+    # mirror the deltas verb's own: 3 = no run to pack, 2 = missing pieces.
+    deltas_meta = None
+    if getattr(args, "deltas", False):
+        import tempfile
+
+        from ..deltas.pack import (MissingAdapters, NoArtifacts,
+                                   pack as deltas_pack)
+
+        tmp = tempfile.mkdtemp(prefix="msmoe-deltas-")
+        try:
+            _, dmanifest = deltas_pack(config, os.path.join(tmp, "deltas"),
+                                       recipe_path=args.recipe)
+        except NoArtifacts as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 3
+        except MissingAdapters as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        data_dirs.append(("deltas", os.path.join(tmp, "deltas")))
+        deltas_meta = {
+            "build_id": dmanifest["build_id"],
+            "experts": dmanifest["experts"],
+            "files": dmanifest["files"],
+        }
+        print(f"\n  delta archive included: {len(dmanifest['files'])} files, "
+              f"build_id {dmanifest['build_id']}")
+
     meta = {
         "name": rec.name or Path(args.recipe).stem,
         "created": time.time(),
@@ -133,6 +164,8 @@ def _cmd_bundle(args):
         "unpinnable": stamper.unpinnable_snapshot(config),
         "unpinnable_why": dict(sorted(UNPINNABLE.items())),
     }
+    if deltas_meta:
+        meta["deltas"] = deltas_meta
 
     out = Path(getattr(args, "out", None)
                or f"{meta['name']}.zip")

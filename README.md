@@ -797,6 +797,31 @@ Not finding it is a **warning**, never a failure: you still get the HF
 checkpoint, which is a real result. `export` and `smoke` are also the only two
 verbs that need no ML stack at all — see the install table above.
 
+### The delta archive
+
+A finished build's real artifact is small: the base model, one LoRA adapter
+per expert, and the trained router gate — everything else is re-derivable
+from those. `ms-moe-maker deltas recipe.yaml` packs exactly that small thing
+into `<output_root>/msmoe_deltas` (or `--out DIR`): per-expert adapters, the
+gate tensors, the stitcher's provenance stamp, and a stamped recipe, all
+sha256-stamped in a manifest. Packing is torch-free; the specialists train at
+full width and the adapters are saved beside the merged weights, so nothing
+else in the pipeline changes.
+
+`ms-moe-maker deltas ./msmoe_deltas --materialize` re-derives the trained MoE
+from the archive by running the same code the build ran: re-merge each
+specialist (base + adapter), re-stitch, `verify_stitch`, apply the archived
+router gates. The trust story has three proofs and one honest boundary: the
+`build_id` round-trip proves the inputs match, the recorded peft/transformers
+versions prove the merge math matches (mismatched or unrecorded versions are
+**refused** before anything is loaded), and `verify_stitch` proves the splice
+— the re-merged weights themselves are not bit-compared against the original
+build's, because those were never packed.
+
+`ms-moe-maker bundle recipe.yaml --deltas` folds the archive into the bundle
+zip under `data/deltas/`, so one file carries the recipe and the compact
+weights together.
+
 ## Preflight
 
 Every build starts by asking the cheap questions, so the expensive part never
