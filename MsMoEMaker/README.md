@@ -638,11 +638,11 @@ Available templates: `code`, `dnd`, `math`, `culinary`.
 
 ### Source kinds
 
-| Kind    | Source | Use case |
-|---------|--------|----------|
+| Kind | Source | Use case |
+| --- | --- | --- |
 | `stack` | BigQuery code stack-v3 by language | Code specialists |
-| `hf`    | HuggingFace dataset (repo + text_field) | DnD, math, culinary, etc. |
-| `gh`    | Files from a public GitHub repo (repo + glob) | A project's docs or source |
+| `hf` | HuggingFace dataset (repo + text_field) | DnD, math, culinary, etc. |
+| `gh` | Files from a public GitHub repo (repo + glob) | A project's docs or source |
 | `local` | Directory of .txt/.jsonl/.md files | Custom corpora |
 | `synth` | Generate traces from a teacher model | Agentcore / reasoning |
 
@@ -887,7 +887,7 @@ why this half is meant to be overridden.
 ### Exit codes
 
 | Code | Meaning |
-|------|---------|
+| --- | --- |
 | 0 | No dead experts, and every check was actually measured |
 | 2 | Dead expert(s) found |
 | 3 | Nothing failed — but something could not be measured |
@@ -925,7 +925,7 @@ which you can implement in any language you like.
 ## Environment variables
 
 | Variable | Overrides |
-|----------|-----------|
+| --- | --- |
 | `MSMOE_TIER` | Hardware tier (nano/xavier/spark) |
 | `MSMOE_LORA_R` | LoRA rank (integer) |
 | `HF_HOME` | HuggingFace cache location |
