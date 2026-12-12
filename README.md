@@ -291,7 +291,7 @@ Because defaults live on the box, a recipe on its own no longer fully determines
 a build. So there are two ids and they mean different things:
 
 | | answers |
-|---|---|
+| --- | --- |
 | `recipe_id` | is this the recipe you sent me? |
 | `build_id` | will my machine build what yours did? |
 
@@ -839,7 +839,7 @@ that its own output exists. So the skeleton records which specialists it was
 spliced from, and the three stages downstream of a specialist fall in order:
 
 | what changed | what is redone |
-|---|---|
+| --- | --- |
 | one specialist retrained (`--only shell`) | stitch → router → GGUF |
 | expert list edited or reordered | stitch → router → GGUF |
 | nothing | nothing; every stage self-skips |

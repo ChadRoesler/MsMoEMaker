@@ -139,7 +139,7 @@ See `knobs.UNPINNABLE`.
 ## Global flags
 
 | Flag | Meaning |
-|---|---|
+| --- | --- |
 | `--plan` | resolve config + stages, run nothing |
 | `--dryrun` | real build on the smallest rung (needs torch) |
 | `--json` | JSON Lines events on stdout, prose on stderr — **every verb**: build, validate, eval, smoke, corpus |
@@ -156,7 +156,7 @@ See `knobs.UNPINNABLE`.
 ## Environment
 
 | Variable | Overrides |
-|---|---|
+| --- | --- |
 | `HF_TOKEN` | Hugging Face token (also read from a `.env` next to the recipe) |
 | `MSMOE_TIER` | hardware tier (nano / xavier / spark) |
 | `MSMOE_BASE_MODEL` | base model id |

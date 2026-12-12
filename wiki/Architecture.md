@@ -26,7 +26,7 @@ key off them.
 ## Modules
 
 | Module | Role |
-|---|---|
+| --- | --- |
 | `recipe.py` | recipe dataclasses, parse, validate |
 | `config.py` | resolve recipe + defaults + env into a frozen `PipelineConfig` |
 | `builder.py` | orchestrates the stages |
