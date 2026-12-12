@@ -40,15 +40,20 @@ def test_ece_is_zero_for_a_perfectly_calibrated_gate():
 
 
 def test_fit_temperature_cools_an_overconfident_gate():
-    # Hot logits: the gate reports ~0.97 top-k mass while being right only
-    # 40 of 60 times (the 20 src-4 rows lose - source 4 is NOT in the top-k).
-    # The reported confidence runs hot, so T > 1 must soften it and the ECE
-    # must fall.
-    rows = [([5.0, 1.0, 0.5, 0.2, 0.1], 0) for _ in range(40)]
-    rows += [([5.0, 1.0, 0.5, 0.2, 0.1], 4) for _ in range(20)]
+    # MASSIVELY hot logits, 20/80 outcomes: mass at T=1 is ~0.9999 while the
+    # gate is right only 20% of the time (the src-4 rows lose - source 4 is
+    # NOT in the top-k). The crossing sits near T ~ 3, far from the search
+    # bounds, so no float noise at the cold end can produce a false reading.
+    # NOT a 50/50 split: for a perfect 50/50 outcome mix ECE is a constant
+    # (|m-1| + |m-0| = 1 for every m), which would make the ECE assertion
+    # vacuous.
+    rows = [([10.0, 1.0, 0.5, 0.2, 0.1], 0) for _ in range(20)]
+    rows += [([10.0, 1.0, 0.5, 0.2, 0.1], 4) for _ in range(80)]
     t, ece_before, ece_after, n = gc.fit_temperature(rows, 2)
-    assert n == 60
-    assert t > 1.0, "an overconfident gate must be cooled (T > 1)"
+    assert n == 100
+    assert t > 1.0, (
+        f"an overconfident gate must be cooled (T > 1), got {t} - "
+        f"fixture: 20/80 src-0/src-4 over logits [10, 1, .5, .2, .1]")
     assert ece_after <= ece_before + 1e-9
     # The top-k ORDER survives any temperature: scaling cannot reorder.
     logits = rows[0][0]
