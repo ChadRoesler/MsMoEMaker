@@ -258,7 +258,13 @@ def test_validate_refuses_a_drifting_stamped_recipe(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)
     m = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
-    m["stamped_recipe"] = m["stamped_recipe"].replace("name: t", "name: t2")
+    # `name` is identity, not build content - it moves no fingerprinted field,
+    # so the round-trip still resolves to the same build_id and no refusal
+    # fires for it. `size` IS fingerprinted: changing it moves the build_id
+    # (and the resolved base), which is exactly the drift the archive exists
+    # to catch.
+    assert "size: 0.5B" in m["stamped_recipe"]
+    m["stamped_recipe"] = m["stamped_recipe"].replace("size: 0.5B", "size: 7B")
     (archive / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     with pytest.raises(mat_mod.ArchiveRefused, match="build_id"):
         mat_mod.validate_archive(str(archive))
