@@ -40,10 +40,12 @@ def test_ece_is_zero_for_a_perfectly_calibrated_gate():
 
 
 def test_fit_temperature_cools_an_overconfident_gate():
-    # Hot logits, source always wins: the gate reports ~0.99 confidence on
-    # a task where it is right. T > 1 softens it, and the ECE must fall.
+    # Hot logits: the gate reports ~0.97 top-k mass while being right only
+    # 40 of 60 times (the 20 src-4 rows lose - source 4 is NOT in the top-k).
+    # The reported confidence runs hot, so T > 1 must soften it and the ECE
+    # must fall.
     rows = [([5.0, 1.0, 0.5, 0.2, 0.1], 0) for _ in range(40)]
-    rows += [([5.0, 1.0, 0.5, 0.2, 0.1], 1) for _ in range(20)]
+    rows += [([5.0, 1.0, 0.5, 0.2, 0.1], 4) for _ in range(20)]
     t, ece_before, ece_after, n = gc.fit_temperature(rows, 2)
     assert n == 60
     assert t > 1.0, "an overconfident gate must be cooled (T > 1)"

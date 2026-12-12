@@ -156,9 +156,10 @@ def test_packing_is_torch_free_by_source():
     numpy framework so tensors flow as numpy arrays.
 
     NOTE the import form: `from ms_moe_maker.deltas import pack` binds the
-    FUNCTION - the package re-exports it by that name - so the module is
-    reached by importing the submodule, which is the module itself."""
-    import ms_moe_maker.deltas.pack as pack_mod
+    FUNCTION - the package re-exports it by name, shadowing the submodule -
+    so the module is reached through importlib, which cannot be shadowed."""
+    import importlib
+    pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
     src = inspect.getsource(pack_mod)
     assert "import torch" not in src
     assert 'framework="np"' in src, (
@@ -186,7 +187,8 @@ def test_pack_survives_repacking(tmp_path, monkeypatch, capsys):
 def _pack_archive(tmp_path, monkeypatch, capsys):
     """Pack a fake run with the version pins faked to 9.9.9, return the
     archive dir."""
-    import ms_moe_maker.deltas.pack as pack_mod
+    import importlib
+    pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
     monkeypatch.setattr(pack_mod, "_version", lambda pkg: "9.9.9")
     monkeypatch.chdir(tmp_path)
     _recipe(tmp_path)
@@ -198,7 +200,8 @@ def _pack_archive(tmp_path, monkeypatch, capsys):
 def test_validate_archive_accepts_a_clean_archive(tmp_path, monkeypatch, capsys):
     """The whole pre-torch chain: manifest, shas, version pins, and the
     stamped recipe resolving to the SAME build_id and base model."""
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)
     config = mat_mod.validate_archive(str(archive))
@@ -210,7 +213,8 @@ def test_validate_archive_accepts_a_clean_archive(tmp_path, monkeypatch, capsys)
 
 
 def test_validate_refuses_a_tampered_file(tmp_path, monkeypatch, capsys):
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)
     f = archive / "experts" / "a" / "adapter" / "adapter_config.json"
@@ -223,13 +227,15 @@ def test_validate_refuses_unrecorded_merge_versions(tmp_path, monkeypatch, capsy
     """An archive packed on a box that could not see peft records an empty
     pin - and the materializer refuses it rather than re-merge with unknown
     math."""
-    import ms_moe_maker.deltas.pack as pack_mod
+    import importlib
+    pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
     monkeypatch.setattr(pack_mod, "_version", lambda pkg: "")
     monkeypatch.chdir(tmp_path)
     _recipe(tmp_path)
     _finished_run(tmp_path)
     assert main(["deltas", "recipe.yaml"]) == 0, capsys.readouterr().out
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = tmp_path / "msmoe_run_0.5B" / "msmoe_deltas"
     with pytest.raises(mat_mod.ArchiveRefused,
@@ -238,7 +244,8 @@ def test_validate_refuses_unrecorded_merge_versions(tmp_path, monkeypatch, capsy
 
 
 def test_validate_refuses_a_version_mismatch(tmp_path, monkeypatch, capsys):
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "1.2.3")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)   # pins 9.9.9
     with pytest.raises(mat_mod.ArchiveRefused, match="peft version mismatch"):
@@ -246,7 +253,8 @@ def test_validate_refuses_a_version_mismatch(tmp_path, monkeypatch, capsys):
 
 
 def test_validate_refuses_a_drifting_stamped_recipe(tmp_path, monkeypatch, capsys):
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)
     m = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
@@ -276,7 +284,8 @@ def test_materialize_checks_before_it_imports_torch():
     """validate_archive must run BEFORE the first torch import, so a bad
     archive is refused on any machine - pinned at source level, since the
     torch-ful path only runs on the train box."""
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     src = inspect.getsource(mat_mod.materialize)
     assert src.index("config = validate_archive(archive)") < src.index(
         "import torch"), "materialize must refuse bad archives before "
@@ -292,7 +301,8 @@ def test_the_cli_refuses_cleanly_without_torch(tmp_path, monkeypatch, capsys):
         pytest.skip("torch present - the torch-ful path runs on the train box")
     except ImportError:
         pass
-    from ms_moe_maker.deltas import materialize as mat_mod
+    import importlib
+    mat_mod = importlib.import_module("ms_moe_maker.deltas.materialize")
     monkeypatch.setattr(mat_mod, "_version", lambda pkg: "9.9.9")
     archive = _pack_archive(tmp_path, monkeypatch, capsys)
     rc = main(["deltas", str(archive), "--materialize"])
@@ -309,7 +319,8 @@ def test_bundle_carries_the_delta_archive(tmp_path, monkeypatch, capsys):
     story, recipe + deltas in one file."""
     import zipfile
 
-    import ms_moe_maker.deltas.pack as pack_mod
+    import importlib
+    pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
     monkeypatch.setattr(pack_mod, "_version", lambda pkg: "9.9.9")
     monkeypatch.chdir(tmp_path)
     _recipe(tmp_path)

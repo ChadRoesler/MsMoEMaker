@@ -154,7 +154,8 @@ budget:
   # until they got recipe keys - every one here is the historical default,
   # now said out loud so a bundle carries it and an upgrade cannot move it
   # under you.
-  lr_lora: 2e-4
+  lr_lora: 2.0e-4             # YAML 1.1: the dot makes this a float; 2e-4
+                              #   parses as a STRING and validate names it
   seed: 42
   specialist_save_steps: 200
   packing_strategy: wrapped

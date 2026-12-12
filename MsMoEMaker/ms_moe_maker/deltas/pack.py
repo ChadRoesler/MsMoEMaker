@@ -181,7 +181,7 @@ def _stamped_recipe(recipe_path: str, config) -> str:
             f"{recipe_path} does not contain a recipe mapping")
     stamped, marks = stamper.stamp(raw, config)
     text = stamper.render(stamped, marks,
-                          header="# stamped by deltas - every default in")
+                          header=["# stamped by deltas - every default in"])
     drift = stamper.verify(text, build_fingerprint(config), defaults_path=None)
     if drift:
         raise RuntimeError(

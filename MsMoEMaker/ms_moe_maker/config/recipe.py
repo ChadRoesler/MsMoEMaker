@@ -1263,7 +1263,17 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
                     f"{bud.lora_dropout}")
     # The formerly-unpinnable knobs: -1/empty is "the historical default",
     # anything else must at least be arithmetically sane.
-    if bud.lr_lora != -1 and bud.lr_lora <= 0:
+    # SAME YAML 1.1 TRAP AS router.lr ONE SCREEN DOWN. `2e-4` parses as the
+    # STRING '2e-4' - the spec wants a dot in the mantissa (2.0e-4) - so the
+    # comparison below would raise TypeError and turn a typo into a crash
+    # that validate reports as a traceback instead of a named error.
+    if isinstance(bud.lr_lora, str):
+        errs.append(f"budget.lr_lora must be a number, got the string "
+                    f"{bud.lr_lora!r}. YAML only reads an exponent as a float "
+                    f"when the mantissa has a decimal point - write "
+                    f"{bud.lr_lora.replace('e', '.0e', 1)} if that is what "
+                    f"you meant.")
+    elif bud.lr_lora != -1 and bud.lr_lora <= 0:
         errs.append(f"budget.lr_lora must be -1 (2e-4) or > 0, got {bud.lr_lora}")
     if bud.specialist_save_steps != -1 and bud.specialist_save_steps < 1:
         errs.append(f"budget.specialist_save_steps must be -1 (200) or >= 1, "

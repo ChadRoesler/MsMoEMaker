@@ -418,7 +418,7 @@ budget's step count is the lever that actually moves enrichment.
 | `lr` | 1e-4 | How big a correction the gate makes each step. Too high and it slams onto one expert; too low and it never leaves the noise it started from. |
 | `aux_loss_coef` | 0.02 | How hard the gate is pushed to spread traffic instead of collapsing onto one expert. Mixtral's value, kept because lowering it bought nothing measurable and spent margin against collapse. |
 | `agent_mix_fraction` | 0.15 | Share of the router's mix taken from generated (synth) experts. The rest split what is left, evenly. |
-| `gate_calib_fraction` | 0.1 | Share of the mix held **out** of training to fit the gate's temperature — one scalar that makes the softmax confidence honest, baked into the gate weights as a plain `W/T` rescale (the GGUF carries it for free). `0` disables; the fit and its before/after ECE land in `router_calibration.json` and the eval report's GATE CALIBRATION section. |
+| `gate_calib_fraction` | 0.1 | Share of the router mix held out to fit the gate's temperature - one scalar, baked into the gate weights as a plain rescale, that makes the softmax confidence honest. 0 disables; the fit and the before/after ECE land in router_calibration.json and the eval report. |
 
 The number that actually governs the gate is **steps**, and steps are not a
 knob — they're arithmetic:
@@ -461,7 +461,7 @@ opinionated, and no amount of steps takes you past 2.0 at this topology.
 | `router_init` | random | How the gate's weights start out. `random` seeds small noise so no two experts begin identical; `zero` exists only for the stitch's bit-equality check, and three trainings from a zero gate each collapsed onto a different single expert. |
 | `router_init_std` | 0.02 | How much noise the gate starts with when `router_init` is random. Too little and every expert looks the same to it on step one. |
 | `shared_expert_width` | 1 | Width of the always-on expert every token passes through whatever the gate chooses. At the default it is inert by construction and the routed experts do all the work. |
-| `expert_ffn_width` | 1.0 | Fraction of the anchor's FFN width each routed expert is projected to at stitch time. **The small-but-powerful knob**: specialists still train at full width, then a seeded SVD of each one's down projection narrows its expert, shrinking the MoE's weight linearly (0.25 quarters it) at the cost of expert capacity. Refused with `dense_layers`, because the GGUF converter can't remap a full-width dense FFN into narrow expert slots. |
+| `expert_ffn_width` | 1.0 | Fraction of the anchor's FFN width each expert is projected to at stitch time. 1.0 keeps experts bit-identical to their specialists; below it, a seeded SVD of each specialist's down projection narrows the expert, so the MoE's weight shrinks linearly with the knob and the specialist still TRAINS at full width. The gauntlet finds the knee. |
 | `shared_expert_gate_fill` | 0.02 | What the always-on expert's gate holds before training. It **must not be zero** — `silu(0)/0` is NaN after GGUF export, a break that only shows up outside Python. |
 | `dense_layers` | auto | Layers left as one ordinary feed-forward block instead of being split into experts, given as a list of layer indices. That block is the average of every specialist, so it costs no routing and carries no specialisation. |
 
