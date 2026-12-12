@@ -329,12 +329,12 @@ jobs:
           # them your intentions and their defaults. A bare recipe is mostly
           # sentinels meaning "you decide", and build_config decides using
           # whichever ms-moe-maker is running - same file, different model, no
-          # error anywhere. It also records the sixteen fingerprint fields a
+          # error anywhere. It also records the four fingerprint fields a
           # recipe CANNOT express, so an import can diff them by name instead
           # of leaving them to be discovered from a model that came out wrong.
           assert set(d["commands"]) == {
               "init", "build", "corpus", "smoke", "eval", "validate", "export",
-              "bundle", "describe"}, d
+              "bundle", "deltas", "describe"}, d
           # EVAL MODES ARE ALSO A CONTRACT, and were not being checked at all.
           # A consumer asking for --mode routing has to keep getting routing,
           # so removing or renaming one is breaking exactly like a verb.
