@@ -281,6 +281,22 @@ def stitch_moe(config, safe_names: List[str]) -> str:
 
     # Build MoE config
     from transformers import Qwen2MoeConfig
+
+    # THE NARROW-EXPERT OPTION. expert_ffn_width < 1 projects every expert
+    # FFN down to that FRACTION of the anchor's intermediate size (a seeded
+    # SVD of the down projection - see _moe_stitch.project_expert_ffn). The
+    # MoE config carries the resolved SIZE, so the router, the eval harness
+    # and llama.cpp all agree on the shapes without knowing how they were
+    # made. 1.0 (the default) is the historical behaviour: experts are
+    # bit-identical copies of their specialists, and verify_stitch stays as
+    # strict as it ever was.
+    anchor_ff = config_dict.get("intermediate_size", 11008)
+    expert_ff_size = anchor_ff
+    if getattr(config, "expert_ffn_width", 1.0) < 1.0:
+        expert_ff_size = max(1, round(anchor_ff * config.expert_ffn_width))
+        print(f"   expert FFN width: {config.expert_ffn_width:.2f}x -> "
+              f"{expert_ff_size} (anchor {anchor_ff})")
+
     moe_config = Qwen2MoeConfig(
         **{k: v for k, v in config_dict.items() if k not in (
             "architectures", "model_type", "num_experts",
@@ -290,7 +306,7 @@ def stitch_moe(config, safe_names: List[str]) -> str:
         tie_word_embeddings=False,
         num_experts=len(safe_names),
         num_experts_per_tok=config.experts_per_tok,
-        moe_intermediate_size=config_dict.get("intermediate_size", 11008),
+        moe_intermediate_size=expert_ff_size,
         mlp_only_layers=config.mlp_only_layers,
         shared_expert_intermediate_size=config.shared_expert_width,
         model_type="qwen2_moe",
@@ -330,6 +346,10 @@ def stitch_moe(config, safe_names: List[str]) -> str:
         router_seed=getattr(config, 'seed', 42),
         num_layers=config_dict.get("num_hidden_layers", 32),
         tokenizer_src=anchor_dir,
+        # Narrow experts only when the recipe actually asked for them; None
+        # keeps the bit-identical historical path.
+        expert_ffn_size=(expert_ff_size if expert_ff_size < anchor_ff
+                         else None),
     )
 
     # THE STAMP GOES LAST, AFTER the stitch it describes. This is what makes
@@ -365,7 +385,8 @@ def _get(m: Dict[str, str], k: str):
 def verify_stitch(out_dir: str, output_root: Optional[str] = None,
                   gate_fill: float = 0.02,
                   router_init: str = "zero",
-                  router_init_std: float = 0.02) -> bool:
+                  router_init_std: float = 0.02,
+                  seed: int = 42) -> bool:
     """Is every tensor in the stitched model bit-identical to its source?
 
     PORTED FROM verify_stitch_complete.py, the Lab script that actually
@@ -388,6 +409,11 @@ def verify_stitch(out_dir: str, output_root: Optional[str] = None,
                       layout the row block is cat([gate, up]) - assembled in
                       the wrong order the model still runs and still scores
                       plausibly, it just computes a different function.
+                      NARROW EXPERTS (moe_intermediate_size below the
+                      anchor's) verify against the SAME seeded SVD projection
+                      the stitcher applied - recomputed here, never read from
+                      the stitched artifact, so a stitcher that projected
+                      with the wrong seed or rank still fails.
       router gate     must be exactly zero (untrained).
       shared gate     must contain NO zero: silu(0)/0 is NaN after GGUF export,
                       which is a bug that only appears outside Python.
@@ -452,6 +478,24 @@ def verify_stitch(out_dir: str, output_root: Optional[str] = None,
     print(f"   verifying {E} experts, layout: "
           f"{'fused' if fused else 'ModuleList'}")
 
+    # NARROW-EXPERT DETECTION, FROM THE ARTIFACT ITSELF. If the stitched
+    # config's moe_intermediate_size is below the specialists' own width,
+    # "correct" means "equal to the projection the stitcher applied" - so
+    # the SAME helper, the SAME seed, recomputed from the source weights.
+    # The seed is the config's (the stitcher was handed router_seed=config
+    # .seed); the projection helper is the ONE copy in _moe_stitch.
+    _anchor_ff: List[int] = []
+
+    def _expert_projection(li: int):
+        if not _anchor_ff:
+            _anchor_ff.append(
+                _get(S[0], f"model.layers.{li}.mlp.gate_proj.weight").shape[0])
+        target = cfg["moe_intermediate_size"]
+        if target >= _anchor_ff[0]:
+            return None                      # full width: historical check
+        from ._moe_stitch import project_expert_ffn
+        return target, project_expert_ffn
+
     bad: List[str] = []
     checked = dict(backbone=0, expert=0, router=0, shexp=0, head=0, dense_avg=0)
 
@@ -463,26 +507,53 @@ def verify_stitch(out_dir: str, output_root: Optional[str] = None,
         if ".mlp.experts." in key:
             li = int(key.split("model.layers.")[1].split(".")[0])
             t = _get(M, key)
+            proj = _expert_projection(li)
             if fused and key.endswith("gate_up_proj"):
                 for e in range(E):
                     g = _get(S[e], f"model.layers.{li}.mlp.gate_proj.weight")
                     u = _get(S[e], f"model.layers.{li}.mlp.up_proj.weight")
-                    if not torch.equal(t[e], torch.cat([g, u], dim=0)):
-                        fail(key, f"expert {e} ({names[e]}) gate/up mismatch")
+                    if proj is None:
+                        ref = torch.cat([g, u], dim=0)
+                    else:
+                        d = _get(S[e], f"model.layers.{li}.mlp.down_proj.weight")
+                        _, ref = proj[1](d.float(),
+                                         torch.cat([g, u], dim=0).float(),
+                                         proj[0], seed)
+                    if not torch.equal(t[e], ref.to(t[e].dtype)):
+                        fail(key, f"expert {e} ({names[e]}) gate/up mismatch"
+                                 + (" (projected)" if proj else ""))
                         break
             elif fused:
                 for e in range(E):
                     d = _get(S[e], f"model.layers.{li}.mlp.down_proj.weight")
-                    if not torch.equal(t[e], d):
-                        fail(key, f"expert {e} ({names[e]}) down mismatch")
+                    if proj is None:
+                        ref = d
+                    else:
+                        g = _get(S[e], f"model.layers.{li}.mlp.gate_proj.weight")
+                        u = _get(S[e], f"model.layers.{li}.mlp.up_proj.weight")
+                        ref, _ = proj[1](d.float(),
+                                         torch.cat([g, u], dim=0).float(),
+                                         proj[0], seed)
+                    if not torch.equal(t[e], ref.to(t[e].dtype)):
+                        fail(key, f"expert {e} ({names[e]}) down mismatch"
+                                 + (" (projected)" if proj else ""))
                         break
             else:
+                # The listed layout can only come from a foreign skeleton;
+                # this pipeline always writes fused. A projected listed
+                # layout is therefore unverifiable and fails closed rather
+                # than claiming a check it cannot perform.
+                if proj is not None:
+                    fail(key, "narrow experts with a listed (non-fused) "
+                              "layout cannot be verified - this pipeline "
+                              "never writes one")
+                    continue
                 bits = key.split(".")
                 e = int(bits[bits.index("experts") + 1])
-                proj = bits[-2]
+                proj_name = bits[-2]
                 if not torch.equal(
-                        t, _get(S[e], f"model.layers.{li}.mlp.{proj}.weight")):
-                    fail(key, f"expert {e} ({names[e]}) {proj} mismatch")
+                        t, _get(S[e], f"model.layers.{li}.mlp.{proj_name}.weight")):
+                    fail(key, f"expert {e} ({names[e]}) {proj_name} mismatch")
             checked["expert"] += 1
 
         elif key.endswith(".mlp.gate.weight"):

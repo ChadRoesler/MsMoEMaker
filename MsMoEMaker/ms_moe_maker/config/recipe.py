@@ -242,6 +242,27 @@ class MoE:
     router_init_std: float = 0.02
     shared_expert_width: int = 1
     shared_expert_gate_fill: float = 0.02
+    # NARROW EXPERTS. A fraction of the anchor's FFN intermediate size, so
+    # the specialists still TRAIN at full width (the proven recipe) and the
+    # stitch projects each expert's MLP down to this size via a seeded SVD
+    # of its down projection - deterministic, so verify_stitch can still
+    # prove bit-equality against the recomputed projection. 1.0 = the
+    # historical full-width experts, byte-for-byte. The router, eval harness
+    # and llama.cpp all read the resolved size from config.json and never
+    # need to know the projection happened.
+    #
+    # What the knob BUYS: expert params shrink linearly with it, so 0.25
+    # quarters the MoE's weight. What it COSTS: expert capacity. The SVD
+    # keeps the dominant directions of the specialist's down projection, so
+    # a specialist whose signal lives in a few directions loses little; one
+    # whose signal is spread evenly loses a lot. The gauntlet measures the
+    # knee - run the same recipe at 1.0, 0.5, 0.25 and compare enrichment.
+    #
+    # Dense layers stay at the ANCHOR width: mlp_only_layers keeps the
+    # backbone's own FFN, and the GGUF converter cannot remap a dense FFN
+    # into expert slots of a different width - so this knob refuses to
+    # combine with moe.dense_layers at validate time.
+    expert_ffn_width: float = 1.0
     # ANNOTATED, AND THAT IS THE FIX. This was `dense_layers = "auto"` with no
     # type annotation, which in a dataclass makes it a plain CLASS ATTRIBUTE
     # rather than a field. Three consequences, all silent:
@@ -1319,6 +1340,16 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
     if m.shared_expert_width < 0:
         errs.append(f"moe.shared_expert_width must be >= 0, got "
                     f"{m.shared_expert_width}")
+    if not 0 < m.expert_ffn_width <= 1:
+        errs.append(f"moe.expert_ffn_width must be in (0, 1], got "
+                    f"{m.expert_ffn_width}")
+    if m.expert_ffn_width < 1 and m.dense_layers not in ("auto", None, []):
+        errs.append(
+            f"moe.expert_ffn_width < 1 cannot combine with "
+            f"moe.dense_layers={m.dense_layers}: dense layers keep the "
+            f"anchor's FFN width, and the GGUF converter cannot remap a "
+            f"full-width dense FFN into narrow expert slots. Drop "
+            f"dense_layers or keep experts at full width.")
 
     for knob, val in (("min_samples", rec.corpus.min_samples),
                       ("max_samples", rec.corpus.max_samples),

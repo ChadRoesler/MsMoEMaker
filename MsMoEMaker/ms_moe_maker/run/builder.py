@@ -722,7 +722,8 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
                                 gate_fill=config.shared_expert_gate_fill,
                                 router_init_std=config.router_init_std,
                                 router_init=getattr(config, "router_init",
-                                                    "zero")):
+                                                    "zero"),
+                                seed=config.seed):
         cb.stage(stages.STITCH,
                  mf.SKIPPED if stitch_was_present else mf.DONE,
                  f"skeleton → {moe_dir}", artifact=moe_dir)

@@ -84,6 +84,10 @@ size: auto
 #   aux_loss_coef: 0.001
 #   shared_expert_width: 1
 #   dense_layers: auto
+#   # Narrow experts: fraction of the anchor's FFN width each expert is
+#   # projected to at stitch time (1.0 = full width). 0.25 quarters the
+#   # MoE's weight; the gauntlet finds the knee. Refuses dense_layers.
+#   expert_ffn_width: 1.0
 #
 # gates:
 #   base_evals: auto

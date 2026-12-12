@@ -104,6 +104,34 @@ def st_get(smap, key):
         return f.get_tensor(key)
 
 
+def project_expert_ffn(w_down, w_gate_up, rank, seed):
+    """Shrink one expert's FFN to `rank` intermediate size, deterministically.
+
+    THE NARROW-EXPERT TRICK. SVD the DOWN projection, keep the top `rank`
+    singular vectors as the new down, and absorb their transpose into gate
+    and up - so the untruncated composition is unchanged and the truncated
+    one is the best rank-r approximation of down alone. The gate's SiLU
+    nonlinearity makes this approximate for the full MLP, but it is the
+    standard narrow-expert construction and it is deterministic: svd_lowrank
+    is randomised, so the seed is applied immediately before the call - the
+    same discipline the abliteration FULL normalisation keeps. Determinism is
+    the whole point: the verifier recomputes the SAME projection with the
+    SAME seed and compares bit-for-bit.
+
+    w_down    (d_model, d_ff) fp32 - the specialist's down projection
+    w_gate_up (2*d_ff, d_model) fp32 - cat([gate, up]) as the stitcher fuses
+    rank      the target intermediate size
+    Returns (new_down (d_model, rank), new_gate_up (rank, d_model)) in fp32.
+    """
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    U, S, V = torch.svd_lowrank(w_down, q=2 * rank + 4, niter=6)
+    U, S, V = U[:, :rank], S[:rank], V[:, :rank]
+    new_down = U * S.unsqueeze(0)          # (d_model, rank)
+    new_gate_up = V.T @ w_gate_up          # (rank, d_model)
+    return new_down, new_gate_up
+
+
 class ShardWriter:
     """Write a sharded safetensors checkpoint incrementally.
 
@@ -172,10 +200,16 @@ def plan_from_meta(model_cls, moe_config):
 def stream_stitch(out_dir, anchor_dir, spec_dirs, expert_names,
                   model_cls, moe_config, shared_gate_fill,
                   num_layers, tokenizer_src=None, max_shard_bytes=4_000_000_000,
-                  router_init="zero", router_init_std=0.02, router_seed=0):
+                  router_init="zero", router_init_std=0.02, router_seed=0,
+                  expert_ffn_size=None):
     """Build the MoE checkpoint on disk. Never holds the model in memory.
 
     spec_dirs / expert_names are parallel and IN EXPERT INDEX ORDER.
+
+    `expert_ffn_size`, when set BELOW the specialists' own intermediate
+    size, projects each expert's FFN down to that width via
+    project_expert_ffn (a seeded SVD of the down projection). None = the
+    historical behaviour, bit-identical.
     """
     plan = plan_from_meta(model_cls, moe_config)
     n_params = sum(int(torch.tensor(s).prod()) if s else 0 for s in plan.values())
@@ -212,6 +246,40 @@ def stream_stitch(out_dir, anchor_dir, spec_dirs, expert_names,
     print(f"   MoE layers {len(moe_layers)} (from {moe_layers[0]}), "
           f"dense layers {len(dense_layers)} {dense_layers if dense_layers else ''}")
 
+    # THE NARROW-EXPERT OPTION. Asked for a width at or above the source,
+    # it is a no-op; below it, every expert tensor of every MoE layer is
+    # projected through the same seeded SVD. The per-layer cache holds one
+    # (d_model, rank) pair per expert - a few MB - and is dropped with the
+    # loop, keeping the one-tensor-at-a-time memory story intact.
+    if expert_ffn_size is not None:
+        probe = st_get(spec_maps[0],
+                       f"model.layers.{moe_layers[0]}.mlp.gate_proj.weight")
+        anchor_ff = probe.shape[0]
+        del probe
+        if expert_ffn_size >= anchor_ff:
+            expert_ffn_size = None
+        else:
+            print(f"   projecting experts {anchor_ff} -> {expert_ffn_size} "
+                  f"intermediate (seeded SVD of down_proj, seed {router_seed})")
+
+    proj_cache = {}
+
+    def _projection(li):
+        if li not in proj_cache:
+            entry = {}
+            for ei, sm in enumerate(spec_maps):
+                wd = st_get(sm,
+                            f"model.layers.{li}.mlp.down_proj.weight").float()
+                g = st_get(sm,
+                           f"model.layers.{li}.mlp.gate_proj.weight").float()
+                u = st_get(sm,
+                           f"model.layers.{li}.mlp.up_proj.weight").float()
+                entry[ei] = project_expert_ffn(
+                    wd, torch.cat([g, u], dim=0), expert_ffn_size, router_seed)
+                del wd, g, u
+            proj_cache[li] = entry
+        return proj_cache[li]
+
     writer = ShardWriter(out_dir, max_shard_bytes)
     stats = dict(backbone=0, expert=0, router=0, shexp=0, head=0, dense_avg=0)
 
@@ -223,22 +291,42 @@ def stream_stitch(out_dir, anchor_dir, spec_dirs, expert_names,
             if fused and key.endswith("gate_up_proj"):
                 # forward does linear(x, gate_up_proj[e]).chunk(2, -1), so rows
                 # are [gate ; up] on dim 0. Backwards produces garbage silently.
-                parts = []
-                for sm in spec_maps:
-                    g = st_get(sm, f"model.layers.{li}.mlp.gate_proj.weight")
-                    u = st_get(sm, f"model.layers.{li}.mlp.up_proj.weight")
-                    parts.append(torch.cat([g, u], dim=0))
-                t = torch.stack(parts, dim=0)
-                del parts
+                if expert_ffn_size is None:
+                    parts = []
+                    for sm in spec_maps:
+                        g = st_get(sm, f"model.layers.{li}.mlp.gate_proj.weight")
+                        u = st_get(sm, f"model.layers.{li}.mlp.up_proj.weight")
+                        parts.append(torch.cat([g, u], dim=0))
+                    t = torch.stack(parts, dim=0)
+                    del parts
+                else:
+                    t = torch.stack([_projection(li)[ei][1]
+                                     for ei in range(len(spec_maps))], dim=0)
             elif fused and key.endswith("down_proj"):
-                t = torch.stack(
-                    [st_get(sm, f"model.layers.{li}.mlp.down_proj.weight")
-                     for sm in spec_maps], dim=0)
+                if expert_ffn_size is None:
+                    t = torch.stack(
+                        [st_get(sm, f"model.layers.{li}.mlp.down_proj.weight")
+                         for sm in spec_maps], dim=0)
+                else:
+                    t = torch.stack([_projection(li)[ei][0]
+                                     for ei in range(len(spec_maps))], dim=0)
             else:
                 bits = key.split(".")
                 ei = int(bits[bits.index("experts") + 1])
                 proj = bits[-2]
-                t = st_get(spec_maps[ei], f"model.layers.{li}.mlp.{proj}.weight")
+                if expert_ffn_size is not None:
+                    nd, ngu = _projection(li)[ei]
+                    if proj == "down_proj":
+                        t = nd
+                    elif proj == "gate_proj":
+                        t = ngu[:nd.shape[1]]
+                    elif proj == "up_proj":
+                        t = ngu[nd.shape[1]:]
+                    else:
+                        t = ngu          # fused single-tensor spelling
+                else:
+                    t = st_get(spec_maps[ei],
+                               f"model.layers.{li}.mlp.{proj}.weight")
             stats["expert"] += 1
 
         elif key.endswith(".mlp.gate.weight"):

@@ -75,6 +75,29 @@ class TestOnePathOnly:
                    "ShardWriter"):
             assert fn in defined, f"vendored module is missing {fn}"
 
+    def test_the_narrow_expert_projection_is_one_shared_copy(self):
+        """expert_ffn_width < 1 projects experts via a seeded SVD. The
+        stitcher applies it and the verifier recomputes it - so both must
+        import the SAME helper from _moe_stitch; a second inline copy would
+        make verify_stitch prove equality against a different function than
+        the stitcher applied. Parsed, not imported: no torch here."""
+        import ast
+        import pathlib
+        f = pathlib.Path(stitch.__file__).with_name("_moe_stitch.py")
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        defined = {n.name for n in ast.walk(tree)
+                   if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        assert "project_expert_ffn" in defined, (
+            "the projection helper is missing from _moe_stitch")
+        vsrc = inspect.getsource(stitch.verify_stitch)
+        assert "project_expert_ffn" in vsrc, (
+            "verify_stitch must recompute the projection from source weights, "
+            "never trust the stitched artifact")
+        msrc = inspect.getsource(stitch.stitch_moe)
+        assert "expert_ffn_width" in msrc and "expert_ffn_size" in msrc, (
+            "stitch_moe must resolve the knob and hand the size to the "
+            "streamer")
+
     def test_stitch_does_not_import_a_bare_moe_stitch(self):
         """Parsed, not grepped - the docstring legitimately names the old
         import while explaining why it is gone."""

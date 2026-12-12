@@ -54,7 +54,7 @@ for the expensive part, or have someone hand you the specialists, and the rest
 still works:
 
 | You have | Install | What runs |
-|---|---|---|
+| --- | --- | --- |
 | A recipe | `ms-moe-maker` | `init`, `validate`, `describe`, `build --plan` |
 | A finished MoE or GGUF | `ms-moe-maker` | ...and **`export`** and **`smoke`** |
 | Specialists someone trained | `ms-moe-maker[train]` | ...and `stitch`, `router`, `eval` |
@@ -145,10 +145,10 @@ size: auto
 That's it. The rest auto-fills from your **hardware tier**:
 
 | Tier    | VRAM | Default size | LoRA r | Quant |
-|---------|------|-------------|--------|-------|
-| nano    | 3 GB | 3B          | 32     | Q4_K_M|
-| xavier  | 9 GB | 7B          | 64     | Q5_K_M|
-| spark   | 36 GB| 32B         | 128    | Q8_0  |
+|---------|------|--------------|--------|-------|
+| nano    | 3 GB | 3B           | 32     | Q4_K_M|
+| xavier  | 9 GB | 7B           | 64     | Q5_K_M|
+| spark   | 36 GB| 32B          | 128    | Q8_0  |
 
 If you omit `size`, the tier's default is used. If you omit the tier, the
 middle tier (`xavier`) is the default.
@@ -223,7 +223,7 @@ experts:
 Layers, later wins — and **the recipe always wins**:
 
 | | where | |
-|---|---|---|
+| --- | --- | --- |
 | 1 | built in | a floor that can never be missing, so the tool always runs |
 | 2 | `<package>/assets/defaults.yaml` | what ships |
 | 3 | `~/.msmoe/defaults.yaml` | **the file you edit for someone else** (or `$MSMOE_DEFAULTS`) |
@@ -349,7 +349,7 @@ your file.
 #### `budget:` — how hard each specialist trains
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `target_steps` | 1200 | Optimiser steps each specialist trains for. The single biggest lever on wall-clock: total is about `target_steps × experts × seconds-per-step`. |
 | `max_seq_length` | 2048 | Tokens per training row. Halving it roughly halves memory and time, and truncates long files. |
 | `per_device_batch` | 4 | Rows the GPU processes at once. Raise it until you run out of memory, then back off one. |
@@ -411,7 +411,7 @@ uniform-ish and has to learn everything it knows from this budget — and the
 budget's step count is the lever that actually moves enrichment.
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `epochs` | 1.0 | Passes over the router's mix. **The cheapest way to buy router steps** — another pass is free, more mix rows cost a corpus. |
 | `batch` | 8 | Rows the gate sees at once. **Must be more than 1**: the load-balancing loss needs several domains in one batch to mean anything, and at 1 every batch is a single domain and it can balance nothing. |
 | `accum` | 1 | How many of the gate's batches are added up before it is updated. Raising it buys fewer, steadier updates out of the same mix. |
@@ -434,7 +434,7 @@ costs a corpus.
 budget changed:
 
 | Router steps | Enrichment | Reading |
-|---|---|---|
+| --- | --- | --- |
 | 150 | 1.06× | Barely off its initialisation |
 | 500 | 1.16× | Real preference, weak |
 | 1000 | 1.23× | Usable |
@@ -454,12 +454,13 @@ opinionated, and no amount of steps takes you past 2.0 at this topology.
 #### `moe:` — the shape of the stitched model
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `experts_per_tok` | 2 | How many experts each token is sent to. **1 is refused**: the single gate weight is then divided by itself, so nothing ever teaches the gate to choose. |
 | `norm_topk_prob` | true | Rescales the chosen experts' weights to sum to 1, so the gate decides the blend and not the overall volume. |
 | `router_init` | random | How the gate's weights start out. `random` seeds small noise so no two experts begin identical; `zero` exists only for the stitch's bit-equality check, and three trainings from a zero gate each collapsed onto a different single expert. |
 | `router_init_std` | 0.02 | How much noise the gate starts with when `router_init` is random. Too little and every expert looks the same to it on step one. |
 | `shared_expert_width` | 1 | Width of the always-on expert every token passes through whatever the gate chooses. At the default it is inert by construction and the routed experts do all the work. |
+| `expert_ffn_width` | 1.0 | Fraction of the anchor's FFN width each routed expert is projected to at stitch time. **The small-but-powerful knob**: specialists still train at full width, then a seeded SVD of each one's down projection narrows its expert, shrinking the MoE's weight linearly (0.25 quarters it) at the cost of expert capacity. Refused with `dense_layers`, because the GGUF converter can't remap a full-width dense FFN into narrow expert slots. |
 | `shared_expert_gate_fill` | 0.02 | What the always-on expert's gate holds before training. It **must not be zero** — `silu(0)/0` is NaN after GGUF export, a break that only shows up outside Python. |
 | `dense_layers` | auto | Layers left as one ordinary feed-forward block instead of being split into experts, given as a list of layer indices. That block is the average of every specialist, so it costs no routing and carries no specialisation. |
 
@@ -485,7 +486,7 @@ why `random` is the default.
 #### `corpus:` — how much text, and how varied
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `min_samples` | 2000 (500 dry) | Documents an expert must have collected before it is allowed to train. Below it the stage fails rather than train on scraps, and it rises on its own when the router's mix needs more than you asked for. |
 | `max_samples` | 100k (10k dry) | Ceiling on documents kept per expert. It caps collection; it never becomes a target. |
 | `router_mix_total` | 16000 (4000 dry) | Rows in the stratified mix the gate trains on. Divided by `batch × accum` and multiplied by `epochs`, this is the router's step count — the number that decides whether the MoE routes at all. |
@@ -523,7 +524,7 @@ shorter scan and you should mean it.
 #### `eval:` — how the result gets measured
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `mode` | all | `routing` \| `quality` \| `experts` \| `all`. |
 | `held_out_fraction` | 0.1 | Share of each corpus kept out of training and used to score the result. Raising it buys a more trustworthy score and takes text away from the expert; 0.95 and above is ignored, because it leaves nothing to train on. |
 | `num_samples` | 20 | Generations per expert for the quality half. |
@@ -538,7 +539,7 @@ not quietly passed.
 #### `gates:` — where the build stops and asks
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `experts` | auto | `auto` \| `cheap` \| `skip`. The pre-stitch expert audit. `cheap` keeps the free weight-divergence half and drops the loss matrix, which is the only half that can tell you whether the router has a gradient at all. |
 | `base_evals` | auto | `auto` \| `manual` \| `skip`. The cheap checks before the build proper. |
 | `main_evals` | auto | `auto` \| `manual` \| `skip`. Whether the expensive suite runs unattended. |
@@ -550,7 +551,7 @@ token forever.
 #### `runtime:` — the box, not the model
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `hardware_tier` | xavier | The box this build is aimed at. It picks the default model size, adapter rank and export quantisation whenever the recipe does not. |
 | `precision` | float16 | Compute dtype. |
 | `load_in_4bit` | false | Loads the base model at 4-bit while training. Buys memory, costs fidelity, and a specialist saved this way is refused by the stitcher for holding packed bytes instead of real matrices. |
@@ -575,7 +576,7 @@ abliterate: true   # on with defaults: 200 Optuna trials, merge export
 ```
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `n_trials` | 200 | How many candidate decensorings the search tries before one is picked. The whole cost of the stage lives here - a 0.5B run is 20-30 minutes on one card. |
 | `seed` | random | Fixes the search's random draws so the same recipe picks the same decensoring twice. Unset means a fresh study every run. |
 | `quantization` | none | Loads the base at 4-bit (`bnb_4bit`) during the search so it fits in less VRAM, at some cost to what the search can measure. Needs bitsandbytes installed. |
@@ -594,7 +595,7 @@ specialist trains, so the stitched MoE inherits it too.
 #### `smoke:` and `roots:` — the small print
 
 | Knob | Default | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `smoke.tokens` | 48 | Tokens to generate when checking the GGUF is alive. |
 | `smoke.timeout` | 300 | Seconds before the smoke test gives up. |
 | `smoke.prompt` | "Write a function that works." | What to ask it. |

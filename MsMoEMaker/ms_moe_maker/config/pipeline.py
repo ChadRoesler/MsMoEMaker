@@ -772,6 +772,12 @@ class PipelineConfig:
     # MoE
     experts_per_tok: int = 2
     norm_topk_prob: bool = True
+    # Fraction of the anchor's FFN width the experts are projected to at
+    # stitch time (1.0 = full width, the historical behaviour). Carried raw:
+    # the resolved intermediate size depends on the anchor's config.json,
+    # which only the stitcher reads - stamp the input, let the output fall
+    # out, like every other derived field.
+    expert_ffn_width: float = 1.0
     shared_expert_width: int = 1
     shared_expert_gate_fill: float = 0.02
     mlp_only_layers: List[int] = field(default_factory=list)
@@ -1505,6 +1511,7 @@ def build_config(recipe, force: bool = False,
         router_init=recipe.moe.router_init,
         router_init_std=recipe.moe.router_init_std,
         shared_expert_width=recipe.moe.shared_expert_width,
+        expert_ffn_width=recipe.moe.expert_ffn_width,
         shared_expert_gate_fill=recipe.moe.shared_expert_gate_fill,
         mlp_only_layers=mlp_only_layers,
         # GGUF

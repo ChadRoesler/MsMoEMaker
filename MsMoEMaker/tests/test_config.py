@@ -314,6 +314,48 @@ class TestTheFormerlyUnpinnableKnobsResolve:
         assert any("lr_lora" in e for e in errs), errs
 
 
+class TestNarrowExperts:
+    """moe.expert_ffn_width: the small-but-powerful knob. The recipe carries
+    the FRACTION; the stitcher resolves it against the anchor's config.json,
+    because only the stitcher reads that file. Stamp the input, let the
+    output fall out."""
+
+    @staticmethod
+    def _rec(**extra):
+        from ms_moe_maker.config import recipe as R
+        body = {"schema_version": 1, "name": "t", "size": "0.5B",
+                "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                            {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]}
+        body.update(extra)
+        return R.parse(body)[0]
+
+    def test_the_fraction_rides_into_the_config(self):
+        pc = config.build_config(self._rec(moe={"expert_ffn_width": 0.5}),
+                                 dryrun=False)
+        assert pc.expert_ffn_width == 0.5
+        assert config.build_config(self._rec(), dryrun=False).expert_ffn_width == 1.0
+
+    def test_out_of_range_is_refused(self):
+        from ms_moe_maker.config import recipe as R
+        for bad in (0, 1.5, -0.25):
+            rec = self._rec(moe={"expert_ffn_width": bad})
+            errs, _ = R.validate(rec)
+            assert any("expert_ffn_width" in e for e in errs), (bad, errs)
+
+    def test_narrow_with_dense_layers_is_refused(self):
+        """Refused at validate, not at convert: the GGUF dense remap copies
+        a full-width FFN into expert-shaped slots, so mixed widths are
+        unrepresentable - better a two-second refusal than a four-hour
+        build that dies at export."""
+        from ms_moe_maker.config import recipe as R
+        rec = self._rec(moe={"expert_ffn_width": 0.5, "dense_layers": [0, 1]})
+        errs, _ = R.validate(rec)
+        assert any("cannot combine" in e for e in errs), errs
+        # "auto" (the default) is fine - it resolves to no dense layers.
+        rec2 = self._rec(moe={"expert_ffn_width": 0.5})
+        assert not any("expert_ffn_width" in e for e in R.validate(rec2)[0])
+
+
 class TestEnvBool:
     """_env_bool respects environment variables."""
 

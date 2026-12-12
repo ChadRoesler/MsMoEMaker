@@ -462,6 +462,14 @@ KNOBS: Dict[str, Knob] = {
         "Rescales the chosen experts' weights to sum to 1, so the gate "
         "decides the blend and not the overall volume.",
         readme="moe.norm_topk_prob"),
+    "expert_ffn_width": Knob(
+        "Fraction of the anchor's FFN width each expert is projected to at "
+        "stitch time. 1.0 keeps experts bit-identical to their specialists; "
+        "below it, a seeded SVD of each specialist's down projection narrows "
+        "the expert, so the MoE's weight shrinks linearly with the knob and "
+        "the specialist still TRAINS at full width. The gauntlet finds the "
+        "knee.",
+        readme="moe.expert_ffn_width"),
     "shared_expert_width": Knob(
         "Width of the always-on expert every token passes through whatever "
         "the gate chooses. At the default it is inert by construction and the "
