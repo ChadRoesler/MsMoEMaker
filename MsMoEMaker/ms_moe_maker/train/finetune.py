@@ -632,6 +632,20 @@ def fine_tune_specialist(config, safe_name: str, data_path: str,
             f"learned anything. Delete {tmp_dir} and re-run, or raise the step "
             f"budget above {resumed_at}.")
 
+    # SAVE THE ADAPTERS BEFORE THE MERGE THROWS THEM AWAY. The merged dense
+    # specialist is what the stitcher consumes, but the LoRA A/B matrices are
+    # the COMPRESSED form of the same weights - rank-r instead of full width -
+    # and `deltas` archives them so the MoE can be re-derived from base +
+    # deltas instead of stored as E full expert copies. One small write (a
+    # few MB) buys the whole delta-archive story. The stitcher never looks
+    # here, the provenance fingerprint counts only files at the specialist
+    # top level, and the presence checks read config.json - so nothing else
+    # in the pipeline changes. Both backends save through the same call: the
+    # model is still a PeftModel here whichever trainer built it.
+    adapter_dir = os.path.join(out_dir, "adapter")
+    os.makedirs(adapter_dir, exist_ok=True)
+    model.save_pretrained(adapter_dir)
+
     # Save merged specialist (dense, NOT quantised)
     # `merged` is bound only in the else branch; initialising it here means
     # the 4-bit path can reach the shared `del` below without a NameError -

@@ -130,11 +130,29 @@ decide.
 ms-moe-maker bundle recipe.yaml
 ```
 
-It will not pretend about the part it cannot fix. Sixteen fingerprint fields
-have no recipe key at all — three come from environment variables, twelve are
-literals in `build_config`, one is a CLI flag — and they are printed by name
-every time, as well as written into the manifest so the far side can diff them.
-See `knobs.UNPINNABLE`.
+It will not pretend about the part it cannot fix. Four fingerprint fields
+have no recipe key at all — the three code-prompt lists and the `--dryrun`
+flag — and they are printed by name every time, as well as written into the
+manifest so the far side can diff them. See `knobs.UNPINNABLE`.
+
+### `deltas`
+
+Pack a finished build's compact form: base + one LoRA adapter per expert +
+the trained router gate, with the provenance stamp and a stamped recipe.
+
+```bash
+ms-moe-maker deltas recipe.yaml            # -> <output_root>/msmoe_deltas
+ms-moe-maker deltas recipe.yaml --out DIR
+```
+
+The specialists train at full width and save their adapters beside the
+merged weights, so the archive holds the rank-r form of the same weights the
+stitch splices. Packing is torch-free (safetensors' numpy API); re-deriving
+the MoE from the archive (`materialize`) ships separately.
+
+Exit codes: `0` packed; `2` the run is missing something an archive needs
+(adapters, router gate, provenance stamp — named in the message); `3` the
+run has no specialists at all.
 
 ## Global flags
 

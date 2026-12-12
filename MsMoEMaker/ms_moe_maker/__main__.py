@@ -320,9 +320,9 @@ DESCRIBE = {
 # the entry point keeps argparse and this dispatch table. _print_eval_report
 # and _defaults_template_body are re-exported because tests (and any external
 # caller) historically imported them from __main__.
-from .cli import (_cmd_build, _cmd_bundle, _cmd_corpus, _cmd_eval, _cmd_export, _cmd_init,
-                  _cmd_smoke, _cmd_validate, _print_eval_report,
-                  _defaults_template_body)
+from .cli import (_cmd_build, _cmd_bundle, _cmd_corpus, _cmd_deltas, _cmd_eval,
+                  _cmd_export, _cmd_init, _cmd_smoke, _cmd_validate,
+                  _print_eval_report, _defaults_template_body)
 
 
 # The dispatch table, at module scope so it is one definition rather than a
@@ -338,6 +338,7 @@ COMMAND_HANDLERS = {
     "validate": _cmd_validate,
     "export": _cmd_export,
     "bundle": _cmd_bundle,
+    "deltas": _cmd_deltas,
 }
 
 
@@ -472,7 +473,8 @@ def main(argv=None):
     # verb down, not just this one.
     ap.add_argument("--out", dest="out", default=None,
                     help="bundle: where to write the .zip "
-                         "(default: <recipe name>.zip)")
+                         "(default: <recipe name>.zip). deltas: where to "
+                         "write the archive (default: <output_root>/msmoe_deltas)")
     ap.add_argument("--with-data", dest="with_data", action="store_true",
                     help="bundle: include the synth corpora. Off by default "
                          "because a corpus runs to gigabytes and a surprise "

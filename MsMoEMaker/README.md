@@ -797,6 +797,19 @@ Not finding it is a **warning**, never a failure: you still get the HF
 checkpoint, which is a real result. `export` and `smoke` are also the only two
 verbs that need no ML stack at all — see the install table above.
 
+### The delta archive
+
+A finished build's real artifact is small: the base model, one LoRA adapter
+per expert, and the trained router gate — everything else is re-derivable
+from those. `ms-moe-maker deltas recipe.yaml` packs exactly that small thing
+into `<output_root>/msmoe_deltas` (or `--out DIR`): per-expert adapters, the
+gate tensors, the stitcher's provenance stamp, and a stamped recipe, all
+sha256-stamped in a manifest. Packing is torch-free; the specialists train at
+full width and the adapters are saved beside the merged weights, so nothing
+else in the pipeline changes. Re-deriving the MoE from the archive
+(`materialize`) ships separately — until then the archive is the compact
+handoff form, and the run directory remains the buildable one.
+
 ## Preflight
 
 Every build starts by asking the cheap questions, so the expensive part never

@@ -8,6 +8,7 @@ from __future__ import annotations
 from .build import _cmd_build
 from .bundle import _cmd_bundle
 from .corpus import _cmd_corpus
+from .deltas import _cmd_deltas
 from .eval import _cmd_eval, _print_eval_report
 from .export import _cmd_export
 from .init import _cmd_init, _defaults_template_body
@@ -18,6 +19,7 @@ __all__ = [
     "_cmd_build",
     "_cmd_bundle",
     "_cmd_corpus",
+    "_cmd_deltas",
     "_cmd_eval",
     "_cmd_export",
     "_cmd_init",

@@ -56,6 +56,12 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=4.0",
     "ruff>=0.4",
+    # The delta-archive tests pack real safetensors files (adapter + router
+    # gate fixtures) without torch, through safetensors' numpy API - so the
+    # test env needs both, while the BASE install keeps its
+    # nothing-but-pyyaml promise.
+    "safetensors>=0.4",
+    "numpy>=1.26",
 ]
 
 [project.scripts]
