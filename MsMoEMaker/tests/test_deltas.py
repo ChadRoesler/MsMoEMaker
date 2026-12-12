@@ -153,8 +153,12 @@ def test_a_run_without_the_router_refuses(tmp_path, monkeypatch, capsys):
 def test_packing_is_torch_free_by_source():
     """The packer's promise, pinned at source level like the other no-heavy
     -dep guarantees: no torch import, and safetensors is read through its
-    numpy framework so tensors flow as numpy arrays."""
-    from ms_moe_maker.deltas import pack as pack_mod
+    numpy framework so tensors flow as numpy arrays.
+
+    NOTE the import form: `from ms_moe_maker.deltas import pack` binds the
+    FUNCTION - the package re-exports it by that name - so the module is
+    reached by importing the submodule, which is the module itself."""
+    import ms_moe_maker.deltas.pack as pack_mod
     src = inspect.getsource(pack_mod)
     assert "import torch" not in src
     assert 'framework="np"' in src, (
@@ -202,7 +206,7 @@ def test_validate_archive_accepts_a_clean_archive(tmp_path, monkeypatch, capsys)
     manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
     from ms_moe_maker.config.pipeline import build_id
     assert build_id(config) == manifest["build_id"]
-    assert config.base_model == manifest["base_model"]
+    assert config.base == manifest["base_model"]
 
 
 def test_validate_refuses_a_tampered_file(tmp_path, monkeypatch, capsys):

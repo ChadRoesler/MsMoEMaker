@@ -112,9 +112,9 @@ def validate_archive(archive: str):
             "the stamped recipe resolves to a different build_id than the "
             "archive records - this box's defaults disagree with the "
             "build's, and re-deriving here would not be the same model")
-    if config.base_model != m.get("base_model"):
+    if config.base != m.get("base_model"):
         raise ArchiveRefused(
-            f"this box resolves the recipe's size to {config.base_model}, "
+            f"this box resolves the recipe's size to {config.base}, "
             f"the archive built from {m.get('base_model')} - the model table "
             f"has moved. Refusing rather than silently re-deriving from the "
             f"wrong base.")
@@ -164,16 +164,16 @@ def materialize(archive: str, *, gguf: bool = False) -> str:
             print(f"[skip] specialist {safe} already present at {spec}")
             continue
         adapter = os.path.join(archive, "experts", safe, "adapter")
-        print(f"   merging {safe}: base {config.base_model} + adapter ...")
+        print(f"   merging {safe}: base {config.base} + adapter ...")
         base = AutoModelForCausalLM.from_pretrained(
-            config.base_model, torch_dtype=torch.bfloat16,
+            config.base, torch_dtype=torch.bfloat16,
             device_map="auto")
         model = PeftModel.from_pretrained(base, adapter)
         merged = model.merge_and_unload()
         if _strip_peft_residue(merged, safe):
             print(f"   {safe}: stripped peft residue before the dense save")
         merged.save_pretrained(spec)
-        AutoTokenizer.from_pretrained(config.base_model).save_pretrained(spec)
+        AutoTokenizer.from_pretrained(config.base).save_pretrained(spec)
         del model, merged, base
         torch.cuda.empty_cache()
 

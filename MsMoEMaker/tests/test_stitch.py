@@ -82,6 +82,7 @@ class TestOnePathOnly:
         make verify_stitch prove equality against a different function than
         the stitcher applied. Parsed, not imported: no torch here."""
         import ast
+        import inspect
         import pathlib
         f = pathlib.Path(stitch.__file__).with_name("_moe_stitch.py")
         tree = ast.parse(f.read_text(encoding="utf-8"))

@@ -167,7 +167,7 @@ jobs:
           import pathlib
           import subprocess
 
-          recipes = sorted(pathlib.Path(".").glob("recipe*.yaml"))
+          recipes = sorted((pathlib.Path(".") / "recipes").glob("recipe*.yaml"))
           assert recipes, "no recipe files found"
           for path in recipes:
               out = subprocess.run(
