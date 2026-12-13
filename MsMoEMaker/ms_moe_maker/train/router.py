@@ -31,12 +31,59 @@ def router_dir(config) -> str:
     return f"{config.output_root}/" + st.ARTIFACTS[st.ROUTER]
 
 
-def router_is_done(config) -> bool:
+# The router-stage inputs a trained gate is a function OF. Recorded beside
+# moe_trained as router_knobs.json and compared on every resume, so a
+# recipe-level change to the stage (epochs, the mix, the calibration
+# fraction) retrains instead of silently skipping on the old weights - the
+# same disease the stitch provenance cured for specialists, one stage down.
+ROUTER_KNOBS = (
+    "seed", "experts_per_tok", "router_epochs", "router_batch",
+    "router_accum", "lr_router", "router_aux_loss_coef",
+    "agent_mix_fraction", "gate_calib_fraction", "router_mix_total",
+    "max_seq_length", "code_prompt_unnamed_fraction", "tools_expert_name",
+)
+
+
+def _knob_snapshot(config, expert_corpus_paths=None) -> dict:
+    """Everything that shaped the trained gate, reduced to JSON-stable facts.
+
+    The corpus files get the same stat identity the stitch provenance uses
+    for specialists - size + mtime, not a content hash, because the mix
+    reads them end to end and hashing gigabytes per skip check is the cost
+    that trade exists to avoid. A restore that preserves times (cp -p,
+    rsync -a) is invisible here and --force is the answer, exactly as it is
+    for the stitch.
+    """
+    snap = {k: getattr(config, k) for k in ROUTER_KNOBS}
+    snap["expert_names"] = list(config.expert_names)
+    snap["reasoning_experts"] = list(config.reasoning_experts)
+    mix = {}
+    for name, path in (expert_corpus_paths or {}).items():
+        try:
+            info = os.stat(path)
+            mix[name] = {"bytes": info.st_size,
+                         "mtime": round(info.st_mtime, 6)}
+        except OSError:
+            mix[name] = None
+    snap["mix_inputs"] = mix
+    return snap
+
+
+def router_is_done(config, expert_corpus_paths=None) -> bool:
     """Is the router-trained MoE already on disk? See finetune.specialist_is_done.
 
     Same trap, same fix: presence of config.json alone means nothing - the
     final model's weights must actually be there, or a half-written save
     would skip the router stage and export a shell.
+
+    THE KNOB STAMP IS PART OF "PRESENT" NOW. A trained gate is a function of
+    the mix it saw and the hyperparameters it trained under; presence alone
+    let a change to router.epochs, the calibration fraction or the corpora
+    themselves keep skipping on the old weights - a silent wrong with the
+    same shape as the stitch provenance bug. The stamp written beside the
+    weights is compared every time; a mismatch (or a router trained before
+    the stamp existed, or no corpus paths to compare with) refuses the skip
+    and pays one retrain rather than reuse something unverifiable.
     """
     if config.force:
         return False
@@ -45,7 +92,17 @@ def router_is_done(config) -> bool:
         return False
     # Either layout - the trained MoE is N specialists wide, so it is sharded
     # long before the specialists themselves are. See stages.weights_present.
-    return st.weights_present(d)
+    if not st.weights_present(d):
+        return False
+    stamp_path = os.path.join(d, "router_knobs.json")
+    if not os.path.isfile(stamp_path):
+        return False
+    try:
+        with open(stamp_path, encoding="utf-8") as fh:
+            stamp = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return stamp == _knob_snapshot(config, expert_corpus_paths)
 
 
 def _mix_rng(config) -> "random.Random":
@@ -401,6 +458,14 @@ def train_router(config, safe_names: List[str],
     # Save
     moe.save_pretrained(out_dir)
     tokenizer.save_pretrained(out_dir)
+
+    # THE KNOB STAMP, LAST. What this gate was trained from, beside the gate
+    # itself - router_is_done compares it on every resume, so a knob or
+    # corpus change pays a retrain instead of skipping on stale weights.
+    with open(os.path.join(out_dir, "router_knobs.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump(_knob_snapshot(config, expert_corpus_paths), fh, indent=2)
+        fh.write("\n")
 
     if fit_T is not None:
         with open(os.path.join(out_dir, "router_calibration.json"),

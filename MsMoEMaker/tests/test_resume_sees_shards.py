@@ -16,6 +16,8 @@ three.
 """
 from __future__ import annotations
 
+import json
+import os
 import types
 
 import pytest
@@ -24,6 +26,24 @@ from ms_moe_maker.abliterate import stage as abl
 from ms_moe_maker.run import stages as st
 from ms_moe_maker.train import finetune as ft
 from ms_moe_maker.train import router as rt
+
+
+def _router_cfg(tmp_path):
+    """The config shape the router stage reads - mirrors ROUTER_KNOBS, so a
+    knob added there without one here is a test double that drifted."""
+    return types.SimpleNamespace(
+        force=False, output_root=str(tmp_path),
+        seed=42, experts_per_tok=2, router_epochs=1.0, router_batch=8,
+        router_accum=1, lr_router=1e-4, router_aux_loss_coef=0.02,
+        agent_mix_fraction=0.15, gate_calib_fraction=0.1,
+        router_mix_total=16000, max_seq_length=2048,
+        code_prompt_unnamed_fraction=0.25, tools_expert_name="agentcore",
+        expert_names=["a", "b"], reasoning_experts=[])
+
+
+def _stamp(d, cfg, paths=None):
+    with open(d / "router_knobs.json", "w", encoding="utf-8") as fh:
+        json.dump(rt._knob_snapshot(cfg, paths), fh)
 
 
 def _sharded(d):
@@ -112,19 +132,67 @@ class TestSpecialist:
 class TestRouter:
     def test_a_sharded_router_counts_as_trained(self, tmp_path):
         """The trained MoE is N specialists wide, so it shards long before the
-        specialists do - this predicate was the first to go wrong."""
-        cfg = types.SimpleNamespace(force=False, output_root=str(tmp_path))
+        specialists do - this predicate was the first to go wrong. Weights
+        alone are not enough anymore: the knob stamp must match too, or a
+        router trained before the stamp existed would skip unverifiably."""
+        cfg = _router_cfg(tmp_path)
         d = tmp_path / rt.router_dir(cfg)
         d.mkdir(parents=True)
         (d / "config.json").write_text("{}", encoding="utf-8")
         assert rt.router_is_done(cfg) is False
         _sharded(d)
+        assert rt.router_is_done(cfg) is False, (
+            "weights without the knob stamp must not skip")
+        _stamp(d, cfg)
         assert rt.router_is_done(cfg) is True
 
-    def test_force_still_wins(self, tmp_path):
-        cfg = types.SimpleNamespace(force=True, output_root=str(tmp_path))
+    def test_a_knob_change_retrains_the_router(self, tmp_path):
+        """The stage's skip used to be presence-only, so changing
+        gate_calib_fraction (or epochs, or the mix) kept reusing the old
+        gate - the temperature would never be fitted, silently."""
+        cfg = _router_cfg(tmp_path)
         d = tmp_path / rt.router_dir(cfg)
         d.mkdir(parents=True)
         (d / "config.json").write_text("{}", encoding="utf-8")
         _sharded(d)
+        _stamp(d, cfg)
+        assert rt.router_is_done(cfg) is True, "precondition"
+        cfg.gate_calib_fraction = 0.25
+        assert rt.router_is_done(cfg) is False
+
+    def test_changed_corpora_retrain_the_router(self, tmp_path):
+        cfg = _router_cfg(tmp_path)
+        d = tmp_path / rt.router_dir(cfg)
+        d.mkdir(parents=True)
+        (d / "config.json").write_text("{}", encoding="utf-8")
+        _sharded(d)
+        corpus = tmp_path / "a.train.jsonl"
+        corpus.write_text("x", encoding="utf-8")
+        paths = {"a": str(corpus)}
+        _stamp(d, cfg, paths)
+        assert rt.router_is_done(cfg, paths) is True, "precondition"
+        corpus.write_text("re-collected", encoding="utf-8")
+        later = os.path.getmtime(corpus) + 120
+        os.utime(corpus, (later, later))
+        assert rt.router_is_done(cfg, paths) is False, (
+            "the mix draws from these files - new bytes, old gate, same skip "
+            "is the old disease")
+
+    def test_a_corrupt_stamp_refuses_the_skip(self, tmp_path):
+        cfg = _router_cfg(tmp_path)
+        d = tmp_path / rt.router_dir(cfg)
+        d.mkdir(parents=True)
+        (d / "config.json").write_text("{}", encoding="utf-8")
+        _sharded(d)
+        (d / "router_knobs.json").write_text("{not json", encoding="utf-8")
+        assert rt.router_is_done(cfg) is False
+
+    def test_force_still_wins(self, tmp_path):
+        cfg = _router_cfg(tmp_path)
+        cfg.force = True
+        d = tmp_path / rt.router_dir(cfg)
+        d.mkdir(parents=True)
+        (d / "config.json").write_text("{}", encoding="utf-8")
+        _sharded(d)
+        _stamp(d, cfg)
         assert rt.router_is_done(cfg) is False

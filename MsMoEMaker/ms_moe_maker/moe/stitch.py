@@ -139,19 +139,33 @@ def specialist_fingerprint(output_root: str,
         entries = list(os.scandir(d))
     except OSError:
         return None
+    # THE ADAPTER DIR COUNTS NOW. adapter/ sits beside the merged weights and
+    # holds the LoRA matrices the delta archive packs. A specialist whose
+    # ADAPTERS were replaced under unchanged merged weights would otherwise
+    # stamp current while packing deltas that were never spliced - so the
+    # adapter files join the same cheap stat identity, same mtime trade, one
+    # directory deeper. Absent = a build from before the archive existed, or
+    # the 4-bit path; that is still the honest fingerprint of the files that
+    # ARE there.
+    dirs = [entries]
+    try:
+        dirs.append(list(os.scandir(os.path.join(d, "adapter"))))
+    except OSError:
+        pass
     files = 0
     total = 0
     newest = 0.0
-    for entry in entries:
-        try:
-            if not entry.is_file():
-                continue
-            stat = entry.stat()
-        except OSError:
-            return None
-        files += 1
-        total += stat.st_size
-        newest = max(newest, stat.st_mtime)
+    for group in dirs:
+        for entry in group:
+            try:
+                if not entry.is_file():
+                    continue
+                stat = entry.stat()
+            except OSError:
+                return None
+            files += 1
+            total += stat.st_size
+            newest = max(newest, stat.st_mtime)
     # Rounded so the value survives the JSON round-trip as the same float it
     # will be compared against on the next run.
     return {"files": files, "bytes": total, "mtime": round(newest, 6)}

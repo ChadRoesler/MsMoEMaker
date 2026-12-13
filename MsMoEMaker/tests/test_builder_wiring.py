@@ -158,7 +158,7 @@ def wired(tmp_path, monkeypatch, request):
     stitch.verify_stitch = _fake_verify
 
     router = types.ModuleType("router")
-    router.router_is_done = lambda config: False
+    router.router_is_done = lambda config, paths=None: False
     # builder asks for this to delete a router trained on a PREVIOUS skeleton
     # after a fresh stitch. Point it somewhere that does not exist, so the
     # rmtree branch is inert here - this fixture is testing plumbing, and a

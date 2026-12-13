@@ -753,7 +753,7 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     print(f"Stage 5: Training router")
     print(f"{'=' * 60}")
 
-    router_was_present = router_mod.router_is_done(config)
+    router_was_present = router_mod.router_is_done(config, expert_corpus_paths)
     # CORPORA, not specialist dirs. Passing specialist_dirs here is what made
     # a ten-minute run die on `open()` at stage 5.
     router_dir = router_mod.train_router(

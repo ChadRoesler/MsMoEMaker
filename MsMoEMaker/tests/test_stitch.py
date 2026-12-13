@@ -282,6 +282,32 @@ class TestProvenance:
         os.utime(p, (later, later))
         assert stitch.stitch_is_done(cfg) is False
 
+    def test_replacing_an_adapter_does_not_skip_the_stitch(self, tmp_path):
+        """adapter/ holds the LoRA matrices the delta archive packs. A
+        specialist whose ADAPTERS were replaced under unchanged merged
+        weights would stamp current while packing deltas that were never
+        spliced - so the adapter files join the same stat fingerprint the
+        merged weights already carry."""
+        cfg = self._built(tmp_path)
+        ad = os.path.join(stitch._specialist_dir(cfg.output_root, "shell"),
+                          "adapter")
+        os.makedirs(ad, exist_ok=True)
+        p = os.path.join(ad, "adapter_model.safetensors")
+        with open(p, "wb") as fh:
+            fh.write(b"lora")
+        # Re-stamp so the baseline INCLUDES the adapter file - the upgrade
+        # path a pre-archive build walks once.
+        stitch.write_provenance(stitch.stitch_dir(cfg), cfg.output_root,
+                                ["shell", "python"])
+        assert stitch.stitch_is_done(cfg) is True, "precondition"
+        with open(p, "wb") as fh:
+            fh.write(b"replaced-lora")
+        later = os.path.getmtime(p) + 120
+        os.utime(p, (later, later))
+        assert stitch.stitch_is_done(cfg) is False, (
+            "the adapters changed under unchanged merged weights - the "
+            "archive would pack deltas that were never spliced")
+
     def test_a_deleted_specialist_does_not_skip_the_stitch(self, tmp_path):
         """The documented retrain-one procedure: delete it, re-run. The
         specialist is absent at the moment the skip is asked, and the old
