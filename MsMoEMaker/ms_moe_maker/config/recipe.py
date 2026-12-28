@@ -531,6 +531,41 @@ class Abliterate:
 
 
 @dataclass
+@dataclass
+class Loop:
+    """The `loop:` block - loopwise, integrated as a MEASUREMENT first.
+
+    The probe runs with frozen weights (minutes, no training), writes
+    loop_probe.json and loop_probe.md beside the run, and the build
+    continues with the base UNCHANGED - `probe_only: true` is the only
+    supported shape today. The uptrain -> unroll path (actually training a
+    loop into the base) ships separately, and validate refuses a recipe
+    that asks for it rather than silently doing nothing.
+
+    loopwise itself is NOT a dependency: preflight refuses `loop: enabled`
+    on a box that cannot import it. It needs transformers >= 5.10, so it
+    belongs in the trainer's venv - or one of its own.
+    """
+    enabled: bool = False
+    probe_only: bool = True
+    # Run the measurement at all. Probe and adapter coexist: apply a trained
+    # loop, then probe the UNROLLED base to ask whether IT would loop again.
+    probe: bool = True
+    # Smallest fraction of decoder-layer parameters a loop candidate must
+    # remove to count. Feeds loopwise's ProbeConfig.min_saving.
+    min_saving: float = 0.10
+    # The interpreter the probe runs in. Empty = the managed venv
+    # (~/.msmoe/venvs/loopwise, made with `ms-moe-maker loop-venv --make`);
+    # a path here names another environment that has loopwise installed.
+    python: str = ""
+    # A TRAINED loop adapter (HuggingFace id like gdm32569/loopwise-qwen2.5-0.5b
+    # or a local dir): the stage loads it, unrolls it into a plain checkpoint
+    # at {output_root}/looped_base, and repoints the build at that base.
+    # Empty = no adapter. The base inside the adapter's own config wins -
+    # this is not an operation on the recipe's base, it is a replacement.
+    adapter: str = ""
+
+
 class Recipe:
     """Complete recipe.  name/base are optional — auto-filled from
     template/tier when not provided."""
@@ -553,6 +588,7 @@ class Recipe:
     eval: EvalSpec = field(default_factory=EvalSpec)
     smoke: SmokeSpec = field(default_factory=SmokeSpec)
     abliterate: Abliterate = field(default_factory=Abliterate)
+    loop: Loop = field(default_factory=Loop)
     template: str = ""  # optional: "code" | "dnd" | "math" | "culinary"
     # bool | mapping. When truthy, a tools (MCP) expert is added to `experts`:
     # `true` uses the defaults, a mapping customises name/teacher/etc.
@@ -604,7 +640,7 @@ class Recipe:
 _KNOWN_TOP = {
     "name", "base", "base_kind", "experts", "schema_version", "size", "budget",
     "moe", "gates", "runtime", "roots", "corpus", "router", "eval", "smoke",
-    "template", "tools_expert", "reasoning_expert", "abliterate",
+    "template", "tools_expert", "reasoning_expert", "abliterate", "loop",
 }
 
 
@@ -626,6 +662,15 @@ def _build_abliterate(raw: Any, warnings: List[str]) -> "Abliterate":
     if isinstance(raw, dict):
         return _build(Abliterate, {"enabled": True, **raw}, "abliterate", warnings)
     return Abliterate(enabled=False)
+
+
+def _build_loop(raw: Any, warnings: List[str]) -> "Loop":
+    """`loop: true` or a mapping -> a Loop. Anything else -> off."""
+    if raw is True:
+        return Loop(enabled=True)
+    if isinstance(raw, dict):
+        return _build(Loop, {"enabled": True, **raw}, "loop", warnings)
+    return Loop(enabled=False)
 
 
 def _apply_template(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -787,6 +832,7 @@ def parse(data: Dict[str, Any],
         eval=_build(EvalSpec, data.get("eval") or {}, "eval", warnings),
         smoke=_build(SmokeSpec, data.get("smoke") or {}, "smoke", warnings),
         abliterate=_build_abliterate(data.get("abliterate"), warnings),
+        loop=_build_loop(data.get("loop"), warnings),
         template=data.get("template", ""),
         tools_expert=tools_expert,
         reasoning_expert=reasoning_expert,
@@ -941,6 +987,20 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
         if rec.abliterate.trial_index is not None and rec.abliterate.trial_index < 0:
             errs.append(f"abliterate.trial_index must be >= 0 or unset, got "
                         f"{rec.abliterate.trial_index}")
+
+    # -- loop ----------------------------------------------------------------
+    if rec.loop.enabled and not rec.loop.probe_only:
+        errs.append(
+            "loop.probe_only must stay true - the uptrain->unroll path ships "
+            "separately, and a recipe asking for training it cannot receive "
+            "would read as though it happened")
+    if rec.loop.enabled and not rec.loop.probe and not rec.loop.adapter:
+        errs.append("loop.enabled with neither the probe nor an adapter "
+                    "does nothing - set probe: true or adapter: <id>")
+    if rec.loop.enabled and not 0 < rec.loop.min_saving < 1:
+        errs.append(f"loop.min_saving must be in (0, 1), got "
+                    f"{rec.loop.min_saving} - it is the fraction of decoder "
+                    f"parameters a loop candidate must remove to count")
 
     # -- base model architecture --------------------------------------------
     #

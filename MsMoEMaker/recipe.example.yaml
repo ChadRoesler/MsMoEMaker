@@ -97,6 +97,21 @@ size: auto
 #   # softmax confidence the eval reports is honest. 0 disables.
 #   gate_calib_fraction: 0.1
 #
+# loop:
+#   # Probe only: loopwise measures the base's layer redundancy with frozen
+#   # weights and estimates whether a looped backbone would pay. The build
+#   # continues with the base unchanged. Runs OUT OF PROCESS in its own venv
+#   # (loopwise needs transformers >= 5.10): `ms-moe-maker loop-venv --make`
+#   # creates ~/.msmoe/venvs/loopwise; python below overrides it.
+#   enabled: true
+#   min_saving: 0.10
+#   python: ""
+#   # A trained loop adapter (HF id or local dir) instead of / beside the
+#   # probe: unrolled into a plain base the build is repointed at. The
+#   # adapter's own base wins - this replaces, it does not modify.
+#   # adapter: gdm32569/loopwise-qwen2.5-0.5b
+#   # probe: false
+#
 # gates:
 #   base_evals: auto
 #   main_evals: manual

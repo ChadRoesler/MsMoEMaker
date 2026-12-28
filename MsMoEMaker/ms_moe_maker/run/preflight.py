@@ -413,6 +413,49 @@ def _check_generator(pf: Preflight, config) -> None:
            f"vLLM, batch {getattr(config, 'vllm_batch', 0)}")
 
 
+def _check_loop(pf: Preflight, config) -> None:
+    """loopwise lives in ITS OWN venv (it needs transformers >= 5.10, which
+    the proven training path must not be forced to adopt). Preflight's job
+    is the doorman's: name the missing environment and the ONE command that
+    fixes it - never a silent skip, never an install behind the user's
+    back."""
+    if not (getattr(config, "loop_enabled", False)
+            and (getattr(config, "loop_probe", True)
+                 or getattr(config, "loop_adapter", ""))):
+        return
+    from ..loop.venv import resolve_python
+
+    py = resolve_python(config)
+    if not py:
+        if getattr(config, "loop_python", ""):
+            pf.add("loop", FAIL,
+                   f"loop.python names {config.loop_python} but it is not "
+                   f"executable",
+                   "fix the path, or drop loop.python to use the managed "
+                   "venv.")
+        else:
+            pf.add("loop", FAIL,
+                   "loop.enabled is on and there is no loopwise environment",
+                   "ms-moe-maker loop-venv --make (creates "
+                   "~/.msmoe/venvs/loopwise with loopwise + ms-moe-maker; "
+                   "loopwise needs transformers >= 5.10, which is exactly "
+                   "why it gets its own venv), or set loop.python in the "
+                   "recipe to an interpreter that has loopwise.")
+        return
+    import subprocess
+
+    probe = subprocess.run([py, "-c", "import loopwise"],
+                           capture_output=True, text=True)
+    if probe.returncode != 0:
+        pf.add("loop", FAIL,
+               f"{py} exists but cannot import loopwise",
+               f"run `{py} -m pip install loopwise` (or `ms-moe-maker "
+               f"loop-venv --make`), or point loop.python at an "
+               f"interpreter that has it.")
+        return
+    pf.add("loop", PASS, f"loopwise venv {py}")
+
+
 def _budget_word(value: int) -> str:
     """A budget as a person reads it. 0 is a word, not a number."""
     return "unbounded" if int(value or 0) == 0 else f"{int(value)}"
@@ -828,6 +871,7 @@ def run(config, recipe, offline: bool = False,
     _check_eval_budget(pf, config, recipe)
     _check_trainer(pf, config)
     _check_reasoning(pf, config, recipe)
+    _check_loop(pf, config)
     if have_torch:
         _check_base_model(pf, config, offline=offline)
     _check_datasets(pf, recipe, offline=offline)

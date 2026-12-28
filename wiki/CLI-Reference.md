@@ -168,6 +168,45 @@ Exit codes: `0` packed/materialized; `2` the run or archive is missing
 something it needs (named in the message); `3` packing found no specialists
 at all.
 
+### `coil`
+
+The closed search loop: build, eval routing, judge, nudge — each turn a new
+stamped recipe under `coils/`, every decision in `coils/coil.json`.
+
+```bash
+ms-moe-maker coil recipe.yaml --target-enrichment 1.3
+ms-moe-maker coil recipe.yaml --tighten-width 0.5 --enrichment-floor 1.2
+ms-moe-maker coil recipe.yaml --target-enrichment 1.3 \
+    --loop-adapters gdm32569/loopwise-qwen2.5-0.5b,hf/other --max-coils 5 --dryrun
+```
+
+Quality mode climbs `router.epochs` (cap 6.0) then `router_mix_total`
+(cap 64k) until the enrichment target holds; size mode walks
+`expert_ffn_width` down 1.0 → 0.5 → 0.25 → 0.125 while routing holds the
+floor — the floor holding is the signal to tighten again, and the floor
+breaking names the knee. The ladder is ordered cheapest-first because the
+resume machinery makes the early rungs nearly free. `--loop-adapters`
+appends the LAST rung: trained loopwise adapters, tried one per coil — each
+replaces the base (unrolled via `loop.adapter`), so everything downstream
+retrains. Dead experts or an unmeasured router stop the loop in either
+mode; the source recipe is never edited; `coil.json` carries the
+self-licking-ice-cream caveat beside the numbers.
+
+### `loop-venv`
+
+The managed loopwise environment: check it, report it, and — with `--make` —
+create it. Never created behind the build's back; preflight names this
+command when `loop: enabled` has no environment.
+
+```bash
+ms-moe-maker loop-venv            # check; exit 2 names the fix
+ms-moe-maker loop-venv --make     # create ~/.msmoe/venvs/loopwise
+```
+
+loopwise needs transformers ≥ 5.10, which is exactly why it gets its own
+venv instead of the trainer's; `loop.python` in the recipe overrides the
+managed path.
+
 ## Global flags
 
 | Flag | Meaning |

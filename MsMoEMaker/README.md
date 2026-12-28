@@ -593,6 +593,48 @@ The stage is `abliterate.base`, slotted between preflight and the corpus:
 finished-model garnish — the refusal direction is removed before any
 specialist trains, so the stitched MoE inherits it too.
 
+#### `loop:` — probe whether looping the backbone would pay
+
+Runs the [loopwise](https://github.com/demartinogiuseppe/loopwise) probe with
+frozen weights (minutes, no training): it measures the base's layer
+redundancy and estimates whether a looped backbone is worth the quality cost.
+The verdict, the predicted post-training perplexity ratio with its range, and
+the recommended layers land in `loop_probe.json` (and `loop_probe.md`) beside
+the run; the build continues with the base **unchanged** — `probe_only: true`
+is the only supported shape, and validate refuses a recipe that asks for the
+uptrain→unroll path until it ships.
+
+loopwise needs transformers ≥ 5.10, which the proven training path must not
+be forced to adopt — so it runs **out of process, in its own venv**. One
+command creates it, and nothing is ever installed behind the build's back:
+
+```bash
+ms-moe-maker loop-venv            # check: path, versions; exit 2 names the fix
+ms-moe-maker loop-venv --make     # create ~/.msmoe/venvs/loopwise,
+                                  #   install loopwise + ms-moe-maker
+```
+
+Preflight refuses `loop: enabled` without the venv and names that command;
+the stage shells out to the venv's python exactly like export shells out to
+llama.cpp.
+
+```yaml
+loop: true   # probe only: measure, report, never train
+```
+
+| Knob | Default | What it does |
+| --- | --- | --- |
+| `loop.enabled` | false | Turns the probe stage on. See above — a measurement, not a transformation. |
+| `loop.min_saving` | 0.10 | The smallest fraction of decoder-layer parameters a loop candidate must remove to count. |
+| `loop.python` | (managed venv) | The interpreter the probe runs in. Empty uses `~/.msmoe/venvs/loopwise`; a path names another environment that has loopwise installed. |
+| `loop.probe` | true | Whether the measurement runs at all — probe and adapter coexist, so a build can probe the *unrolled* base and ask whether it would loop again. |
+| `loop.adapter` | none | A trained loopwise adapter (HuggingFace id or local dir): the stage loads it, unrolls it into a plain checkpoint at `{output_root}/looped_base`, and repoints the build at that base. The base recorded inside the adapter wins — this replaces the base, it does not modify it. The unroll refuses a trained input injection rather than approximate it. |
+
+The probe stage is `loop.probe`; the adapter stage is `loop.apply`, which runs
+*before* `abliterate.base` so the decensor grades the unrolled base the build
+will actually use. Both sit on the same side of the self-grading line as
+preflight and `gate.experts`.
+
 #### `smoke:` and `roots:` — the small print
 
 | Knob | Default | What it does |
@@ -822,6 +864,39 @@ build's, because those were never packed.
 `ms-moe-maker bundle recipe.yaml --deltas` folds the archive into the bundle
 zip under `data/deltas/`, so one file carries the recipe and the compact
 weights together.
+
+### Coiling — the closed loop
+
+`ms-moe-maker coil` winds the screw: build, eval routing, judge, nudge,
+repeat. Each turn is a new stamped recipe under `coils/`, and every decision
+lands in `coils/coil.json` — including the caveat that a long enough coil is
+training on its own judge, because every nudge is chosen using measurements
+the next eval can see.
+
+Two directions, one machine:
+
+```bash
+ms-moe-maker coil recipe.yaml --target-enrichment 1.3   # quality: router
+                                                        # steps, then the mix
+ms-moe-maker coil recipe.yaml --tighten-width 0.5       # size: walk the
+                                                        # experts down at a
+                                                        # routing floor
+```
+
+The ladder is data, ordered cheapest-first: raising `router.epochs` retrains
+only the router (the knob stamp), narrowing `expert_ffn_width` re-projects
+at the stitch with the specialists untouched, and only the corpus rung can
+push cost upstream. The judge reads the same `eval_report.json` numbers a
+human reads — mean enrichment, ECE, dead experts — so a coil's decisions can
+always be checked by hand. `--dryrun` prints the whole planned trajectory
+without building anything, and the source recipe is never edited.
+
+**The loop rung** — `--loop-adapters gdm/x,h/y` appends the most expensive
+rung to the quality ladder, after steps and mix: each candidate loopwise
+adapter replaces the base (unrolled, via the `loop.adapter` stage), so
+*everything* downstream retrains — which is exactly why the rung is last and
+why its cost line says so. The coil walks the list one per turn, measured by
+enrichment like every other nudge.
 
 ## Preflight
 

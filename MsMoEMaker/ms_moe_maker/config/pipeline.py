@@ -637,6 +637,11 @@ class PipelineConfig:
     # `abliterate.base` stage; the rest are passed through to the Heretic
     # Settings when the stage runs.
     abliterate_enabled: bool = False
+    loop_enabled: bool = False
+    loop_min_saving: float = 0.10
+    loop_python: str = ""
+    loop_probe: bool = True
+    loop_adapter: str = ""
     abliterate_n_trials: int = 200
     abliterate_seed: Optional[int] = None
     abliterate_quantization: str = "none"
@@ -1417,6 +1422,11 @@ def build_config(recipe, force: bool = False,
         base=base_model,
         base_safe=base_safe,
         abliterate_enabled=abl_enabled,
+        loop_enabled=rec.loop.enabled,
+        loop_min_saving=rec.loop.min_saving,
+        loop_python=rec.loop.python,
+        loop_probe=rec.loop.probe,
+        loop_adapter=rec.loop.adapter,
         abliterate_n_trials=abl_n_trials,
         abliterate_seed=abl_seed,
         abliterate_quantization=abl_quant,

@@ -320,9 +320,9 @@ DESCRIBE = {
 # the entry point keeps argparse and this dispatch table. _print_eval_report
 # and _defaults_template_body are re-exported because tests (and any external
 # caller) historically imported them from __main__.
-from .cli import (_cmd_build, _cmd_bundle, _cmd_corpus, _cmd_deltas, _cmd_eval,
-                  _cmd_export, _cmd_init, _cmd_smoke, _cmd_validate,
-                  _print_eval_report, _defaults_template_body)
+from .cli import (_cmd_build, _cmd_bundle, _cmd_coil, _cmd_corpus, _cmd_deltas,
+                  _cmd_eval, _cmd_export, _cmd_init, _cmd_loop_venv, _cmd_smoke,
+                  _cmd_validate, _print_eval_report, _defaults_template_body)
 
 
 # The dispatch table, at module scope so it is one definition rather than a
@@ -339,6 +339,8 @@ COMMAND_HANDLERS = {
     "export": _cmd_export,
     "bundle": _cmd_bundle,
     "deltas": _cmd_deltas,
+    "coil": _cmd_coil,
+    "loop-venv": _cmd_loop_venv,
 }
 
 
@@ -482,6 +484,29 @@ def main(argv=None):
     ap.add_argument("--gguf", action="store_true",
                     help="deltas --materialize: also run the GGUF export "
                          "after re-deriving")
+    # Coil args - the search loop's direction, bar and budget.
+    ap.add_argument("--target-enrichment", type=float, default=None,
+                    help="coil: climb quality - mean enrichment to reach "
+                         "(pulls router steps, then the mix)")
+    ap.add_argument("--tighten-width", type=float, default=None,
+                    help="coil: walk expert_ffn_width down to this value "
+                         "while enrichment holds the floor")
+    ap.add_argument("--enrichment-floor", type=float, default=1.2,
+                    help="coil --tighten-width: routing must stay at least "
+                         "this strong (default 1.2)")
+    ap.add_argument("--max-coils", type=int, default=5,
+                    help="coil: most turns the loop may take (default 5)")
+    ap.add_argument("--coil-dir", dest="coil_dir", default="coils",
+                    help="coil: where coil recipes and coil.json go "
+                         "(default: coils/)")
+    ap.add_argument("--loop-adapters", dest="loop_adapters", default="",
+                    help="coil: comma-separated trained loopwise adapter ids "
+                         "to try, LAST rung of the quality ladder - each one "
+                         "replaces the base, so everything downstream "
+                         "retrains")
+    ap.add_argument("--make", dest="make", action="store_true",
+                    help="loop-venv: create ~/.msmoe/venvs/loopwise and "
+                         "install loopwise + ms-moe-maker into it")
     ap.add_argument("--with-data", dest="with_data", action="store_true",
                     help="bundle: include the synth corpora. Off by default "
                          "because a corpus runs to gigabytes and a surprise "
@@ -504,8 +529,9 @@ def main(argv=None):
         return 0
     
     # init invents a recipe rather than reading one, so it is the other verb
-    # that does not want a path.
-    if not a.recipe and a.command not in ("describe", "init"):
+    # that does not want a path. loop-venv manages an environment instead of
+    # a build, so it wants no path either.
+    if not a.recipe and a.command not in ("describe", "init", "loop-venv"):
         ap.error(f"'{a.command}' requires a recipe path")
     
     handler = COMMAND_HANDLERS.get(a.command)

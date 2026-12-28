@@ -358,13 +358,18 @@ def _cmd_build(args):
         say("")
         for i, (sid, label) in enumerate(
                 _st.plan(config.expert_names, synth,
-                         abliterate=config.abliterate_enabled), 1):
+                         abliterate=config.abliterate_enabled,
+                         loop=config.loop_enabled and config.loop_probe,
+                         loop_apply=bool(config.loop_adapter)), 1):
             say(f"  {i:>2}. {sid:<28} {label}")
         say(f"\n  {len(translation.agreed)} field(s) honoured, "
             f"{len(translation.refusals)} refused. Nothing was run.")
         events.done(ok=True, run_dir=config.output_root, stages_done=0,
-                    stages_total=len(_st.plan(config.expert_names, synth,
-                                              abliterate=config.abliterate_enabled)),
+                    stages_total=len(_st.plan(
+                        config.expert_names, synth,
+                        abliterate=config.abliterate_enabled,
+                        loop=config.loop_enabled and config.loop_probe,
+                        loop_apply=bool(config.loop_adapter))),
                     refusals=len(translation.refusals), planned_only=True)
         return 0
 

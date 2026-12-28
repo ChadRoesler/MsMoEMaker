@@ -56,6 +56,8 @@ DATA_SYNTH = "data.synth"
 # (are these specialists actually different, and is there anything for a router
 # to learn from them) before the expensive stages spend a night finding out.
 GATE_EXPERTS = "gate.experts"
+LOOP_PROBE = "loop.probe"
+LOOP_APPLY = "loop.apply"
 STITCH = "stitch"
 ROUTER = "router"
 EXPORT_GGUF = "export.gguf"
@@ -66,6 +68,8 @@ FINETUNE_PREFIX = "finetune."
 LABELS: Dict[str, str] = {
     PREFLIGHT: "Preflight - stamp the levers, check the disk",
     ABLITERATE_BASE: "Abliterate the base model",
+    LOOP_PROBE: "Probe whether looping the base would pay",
+    LOOP_APPLY: "Apply a trained loop adapter (unroll to a plain base)",
     DATA_CORPUS: "Collect the expert corpora",
     DATA_SYNTH: "Generate the synthetic corpora",
     GATE_EXPERTS: "Check the experts diverged and can be routed between",
@@ -94,7 +98,9 @@ def label_for(stage_id: str) -> str:
 def plan(experts: List[str],
          synth: Sequence[str] = (),
          gates: bool = True,
-         abliterate: bool = False) -> List[Tuple[str, str]]:
+         abliterate: bool = False,
+         loop: bool = False,
+         loop_apply: bool = False) -> List[Tuple[str, str]]:
     """The full ordered stage list for a build of these experts.
 
     Returns [(id, label), ...] in execution order, mirroring the orchestrator
@@ -147,8 +153,17 @@ def plan(experts: List[str],
     out: List[Tuple[str, str]] = [
         (PREFLIGHT, LABELS[PREFLIGHT]),
     ]
+    # Apply first: the adapter replaces the base, so the decensor must run
+    # on the UNROLLED result - abliterate grades the base it is given.
+    if loop_apply:
+        out.append((LOOP_APPLY, LABELS[LOOP_APPLY]))
     if abliterate:
         out.append((ABLITERATE_BASE, LABELS[ABLITERATE_BASE]))
+    if loop:
+        # Same side of the gate as preflight: it grades the BASE (an input)
+        # before the expensive stages spend a night on it, so it qualifies
+        # for the gate.experts exception below.
+        out.append((LOOP_PROBE, LABELS[LOOP_PROBE]))
     out.append((DATA_CORPUS, LABELS[DATA_CORPUS]))
     if synth:
         out.append((DATA_SYNTH, LABELS[DATA_SYNTH]))
@@ -192,6 +207,8 @@ def plan(experts: List[str],
 ARTIFACTS: Dict[str, str] = {
     STITCH: "moe_untrained",
     ROUTER: "moe_trained",
+    LOOP_PROBE: "loop_probe.json",
+    LOOP_APPLY: "looped_base",
     # A FILE, not a directory - the one stage whose artifact is a single
     # document. `{size}` is a RUN-level fact the manifest already carries, so
     # a consumer expands it from the manifest's `size`, not from an expert

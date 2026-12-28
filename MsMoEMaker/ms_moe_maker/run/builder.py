@@ -253,6 +253,31 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     cb.stage(stages.PREFLIGHT, mf.DONE, note)
     result.stages_completed.append(stages.PREFLIGHT)
 
+    # ── Stage: loop apply (optional) ─────────────────────────────────────
+    #
+    # A TRAINED loopwise adapter, unrolled into a plain base. Runs before
+    # abliterate so the decensor grades the base the build will actually
+    # use - the adapter's own base wins, this replaces, never modifies.
+    if config.loop_adapter:
+        import dataclasses as _dc
+
+        from ..loop import apply as apply_mod
+
+        if apply_mod.loop_apply_is_done(config):
+            cb.stage(stages.LOOP_APPLY, mf.SKIPPED,
+                     "looped base already on disk")
+            base_dir = apply_mod.looped_base_dir(config)
+        else:
+            cb.stage(stages.LOOP_APPLY, "running",
+                     f"applying loop adapter {config.loop_adapter}")
+            base_dir = apply_mod.run_loop_apply(config)
+            cb.stage(stages.LOOP_APPLY, mf.DONE,
+                     f"looped base → {base_dir}", artifact=base_dir)
+        config = _dc.replace(config, base=base_dir)
+        print(f"[loop.apply] base repointed -> {base_dir}")
+        result.stages_completed.append(stages.LOOP_APPLY)
+        result.artifacts[stages.LOOP_APPLY] = base_dir
+
     # ── Stage: abliterate the base (optional) ───────────────────────────────
     #
     # Runs the vendored Heretic core on the resolved base and repoints
@@ -271,6 +296,28 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
                  f"abliterated base → {ablated_dir}", artifact=ablated_dir)
         result.stages_completed.append(stages.ABLITERATE_BASE)
         result.artifacts[stages.ABLITERATE_BASE] = ablated_dir
+
+    # ── Stage: loop probe (optional) ─────────────────────────────────────
+    #
+    # The loopwise probe, frozen weights, minutes: measures the base's layer
+    # redundancy and estimates whether looping the backbone would pay. The
+    # base is NEVER changed - probe-only is the only supported shape - and
+    # the verdict lands in loop_probe.json beside the run.
+    if config.loop_enabled and config.loop_probe:
+        from ..loop import probe as loop_mod
+
+        if loop_mod.loop_probe_is_done(config):
+            cb.stage(stages.LOOP_PROBE, mf.SKIPPED,
+                     "loop probe already on disk")
+        else:
+            cb.stage(stages.LOOP_PROBE, "running",
+                     "probing whether looping the base would pay")
+            verdict = loop_mod.run_loop_probe(config)
+            cb.stage(stages.LOOP_PROBE, mf.DONE,
+                     f"loop probe: {verdict}",
+                     artifact=stages.ARTIFACTS[stages.LOOP_PROBE])
+        result.stages_completed.append(stages.LOOP_PROBE)
+        result.artifacts[stages.LOOP_PROBE] = stages.ARTIFACTS[stages.LOOP_PROBE]
 
     # ── Determine expert list and sources ─────────────────────────────────
     expert_names = config.expert_names

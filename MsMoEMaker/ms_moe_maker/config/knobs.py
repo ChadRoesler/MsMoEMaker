@@ -110,6 +110,38 @@ KNOBS: Dict[str, Knob] = {
         "trains, so the finished MoE inherits it instead of being decensored "
         "afterwards.",
         recipe="abliterate.enabled"),
+    "loop_enabled": Knob(
+        "Turns on the loopwise probe stage: with frozen weights, in minutes, "
+        "it measures the base's layer redundancy and estimates whether "
+        "looping the backbone would pay - verdict, predicted post-training "
+        "perplexity ratio and recommended layers land in loop_probe.json "
+        "beside the run. The build continues with the base unchanged; the "
+        "uptrain->unroll path ships separately.",
+        recipe="loop.enabled"),
+    "loop_min_saving": Knob(
+        "The smallest fraction of decoder-layer parameters a loop candidate "
+        "must remove to count. Raises the bar the probe's ranking uses; 0.10 "
+        "means a candidate that saves less than 10% is not offered.",
+        recipe="loop.min_saving"),
+    "loop_python": Knob(
+        "The interpreter the loop probe runs in. Empty uses the managed "
+        "venv (~/.msmoe/venvs/loopwise, made with `ms-moe-maker loop-venv "
+        "--make`); a path here names another environment that has loopwise "
+        "installed. loopwise needs transformers >= 5.10, which is exactly "
+        "why it gets its own environment instead of the trainer's.",
+        recipe="loop.python"),
+    "loop_probe": Knob(
+        "Whether the measurement runs at all. Probe and adapter coexist: "
+        "apply a trained loop, then probe the unrolled base to ask whether "
+        "IT would loop again.",
+        recipe="loop.probe"),
+    "loop_adapter": Knob(
+        "A trained loopwise adapter (HuggingFace id or local dir): the "
+        "stage loads it, unrolls it into a plain checkpoint at "
+        "{output_root}/looped_base and repoints the build at that base. "
+        "The base recorded inside the adapter wins - this replaces the "
+        "base, it does not modify it.",
+        recipe="loop.adapter"),
     "abliterate_n_trials": Knob(
         "How many candidate decensorings the search tries before one is "
         "picked. The whole cost of the stage lives here - a 0.5B run is "
