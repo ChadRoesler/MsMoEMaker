@@ -566,6 +566,7 @@ class Loop:
     adapter: str = ""
 
 
+@dataclass
 class Recipe:
     """Complete recipe.  name/base are optional — auto-filled from
     template/tier when not provided."""
