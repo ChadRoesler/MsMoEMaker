@@ -50,12 +50,14 @@ class TestThePublishedOrderIsReal:
     def test_a_maximal_build_walks_the_published_rows_in_order(self):
         """Every row, expanded, exactly as plan() emits them.
 
-        The one assertion that makes publishing the order honest. abliterate on,
-        a generated expert present, gates possible - so no row has an excuse to
-        be absent and the sequence has to match position for position.
+        The one assertion that makes publishing the order honest. abliterate
+        on, the loop stages on, a generated expert present, gates possible -
+        so no row has an excuse to be absent and the sequence has to match
+        position for position.
         """
         planned = [sid for sid, _ in st.plan(EXPERTS, synth=("bestiary",),
-                                             gates=True, abliterate=True)]
+                                             gates=True, abliterate=True,
+                                             loop=True, loop_apply=True)]
         assert planned == expand(st.describe(), EXPERTS), (
             "the stage vocabulary --describe publishes is not the order a build "
             "runs in. A front-end drawing a plan from it would show the wrong "
@@ -64,7 +66,8 @@ class TestThePublishedOrderIsReal:
     def test_the_labels_match_too_not_just_the_ids(self):
         """plan() returns (id, label) pairs; both halves are published."""
         planned = dict(st.plan(EXPERTS, synth=("bestiary",),
-                               gates=True, abliterate=True))
+                               gates=True, abliterate=True,
+                               loop=True, loop_apply=True))
         for row in st.describe():
             if row["parameter"]:
                 for expert in EXPERTS:

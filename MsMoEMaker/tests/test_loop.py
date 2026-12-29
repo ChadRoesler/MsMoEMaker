@@ -157,15 +157,17 @@ def test_the_probe_runs_out_of_process():
 def test_the_probe_never_changes_the_base():
     """probe-only means probe-only: no to_looped, no training entry, no
     save_pretrained of a new base. The measurement writes reports, nothing
-    else - pinned at source level until the uptrain path exists."""
+    else - pinned at source level until the uptrain path exists.
+
+    The scan looks for the IDENTIFIERS of those actions, not the word
+    "uptrain": the entry honestly PRINTS that the uptrain path ships
+    separately, and a word-scan that reads prose as code is how false
+    alarms happen."""
     from ms_moe_maker.loop import probe as loop_mod
     src = inspect.getsource(loop_mod._main)
-    # Strip the docstring: it EXPLAINS that the uptrain path does not exist,
-    # and a word-scan that reads prose as code is how false alarms happen.
-    parts = src.split('"""', 2)
-    body = parts[0] + parts[2] if len(parts) == 3 else parts[0]
-    for forbidden in ("to_looped", "uptrain", "save_pretrained"):
-        assert forbidden not in body, (
+    for forbidden in ("to_looped", "save_pretrained", "uptrain_step",
+                      "UptrainConfig"):
+        assert forbidden not in src, (
             f"the probe entry contains {forbidden!r} - the probe must not "
             f"touch the base")
 

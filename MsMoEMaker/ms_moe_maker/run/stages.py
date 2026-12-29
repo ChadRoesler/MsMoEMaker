@@ -335,7 +335,9 @@ def describe() -> List[Dict[str, Any]]:
     """
     return [
         _row(PREFLIGHT),
+        _row(LOOP_APPLY, optional=True),
         _row(ABLITERATE_BASE, optional=True),
+        _row(LOOP_PROBE, optional=True),
         _row(DATA_CORPUS),
         _row(DATA_SYNTH, optional=True),
         _row(finetune_id(EXPERT_TEMPLATE), parameter=EXPERT_PARAMETER),
