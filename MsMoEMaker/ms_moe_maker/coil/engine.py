@@ -204,7 +204,11 @@ def decide(facts: Dict[str, Any], mode: str, target: float, floor: float,
 
 
 def _load_report(output_root: str) -> Optional[Dict[str, Any]]:
-    path = os.path.join(output_root, "eval_report.json")
+    # THE FILENAME IS THE HARNESS'S, imported - a hardcoded copy here is how
+    # a coil and an eval drift onto two different files.
+    from ..eval.harness import EVAL_REPORT_NAME
+
+    path = os.path.join(output_root, EVAL_REPORT_NAME)
     if not os.path.isfile(path):
         return None
     try:

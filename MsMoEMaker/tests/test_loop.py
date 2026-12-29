@@ -220,8 +220,13 @@ def test_resolve_python_prefers_the_recipe_over_the_managed_venv(tmp_path):
 
 def test_status_reads_versions_through_the_venv_python(tmp_path):
     from ms_moe_maker.loop import venv as vmod
-    os.makedirs(tmp_path / "bin", exist_ok=True)
-    (tmp_path / "bin" / "python").write_text("", encoding="utf-8")
+    # Build the path the SAME way the module does - on Windows that is
+    # Scripts/python.exe, not bin/python, and a test that hardcodes one
+    # layout fails on the other box.
+    py = vmod.python_exe(str(tmp_path))
+    os.makedirs(os.path.dirname(py), exist_ok=True)
+    with open(py, "w", encoding="utf-8") as fh:
+        fh.write("")
     run = FakeRun({"loopwise": "0.1.2", "ms-moe-maker": "9.9.9"})
     info = vmod.status(str(tmp_path), run=run)
     assert info["exists"] is True
