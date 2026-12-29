@@ -115,7 +115,8 @@ def test_dead_and_unmeasured_stop_every_mode():
 
 # ── the loop ─────────────────────────────────────────────────────────────────
 
-def test_quality_coil_stops_when_the_target_holds(tmp_path):
+def test_quality_coil_stops_when_the_target_holds(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     recipe = _recipe(tmp_path)
     before = _sha(recipe)
     build, evaluate = _fakes(tmp_path, [1.10, 1.35])
@@ -134,7 +135,8 @@ def test_quality_coil_stops_when_the_target_holds(tmp_path):
     assert _sha(recipe) == before, "the source recipe was edited"
 
 
-def test_size_coil_stops_when_the_floor_breaks(tmp_path):
+def test_size_coil_stops_when_the_floor_breaks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     recipe = _recipe(tmp_path)
     build, evaluate = _fakes(tmp_path, [1.5, 1.4, 1.05])
     account = run_coil(str(recipe), mode="size", target=0.25, floor=1.2,
@@ -151,7 +153,8 @@ def test_size_coil_stops_when_the_floor_breaks(tmp_path):
         "the floor broke at 0.25 - the loop must not tighten again")
 
 
-def test_the_budget_ends_the_loop(tmp_path):
+def test_the_budget_ends_the_loop(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     recipe = _recipe(tmp_path)
     build, evaluate = _fakes(tmp_path, [1.0])
     account = run_coil(str(recipe), mode="quality", target=1.3, max_coils=2,
@@ -159,7 +162,8 @@ def test_the_budget_ends_the_loop(tmp_path):
     assert account["outcome"] == "coil budget spent (2 coils)"
 
 
-def test_the_account_carries_the_ice_cream_caveat(tmp_path):
+def test_the_account_carries_the_ice_cream_caveat(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     recipe = _recipe(tmp_path)
     build, evaluate = _fakes(tmp_path, [1.35])
     run_coil(str(recipe), mode="quality", target=1.3,
@@ -203,16 +207,23 @@ def test_coil_is_a_published_command():
 # ── the loop rung ────────────────────────────────────────────────────────────
 
 def test_the_loop_rung_walks_the_adapter_list():
-    out, why = next_nudge({}, "quality", 1.3, loop_adapters=("gdm/x", "h/y"))
+    # The cheap rungs must be capped for the loop rung to be reachable -
+    # it is the LAST rung by design, the expensive one.
+    capped = {"router": {"epochs": 6.0},
+              "corpus": {"router_mix_total": 64000}}
+    out, why = next_nudge(capped, "quality", 1.3,
+                          loop_adapters=("gdm/x", "h/y"))
     assert out["loop"]["adapter"] == "gdm/x"
     assert out["loop"]["enabled"] is True and out["loop"]["probe"] is False
     assert "EVERYTHING downstream" in why, (
         "the cost line must say the base changes")
-    out, _ = next_nudge({"loop": {"adapter": "gdm/x", "enabled": True,
+    out, _ = next_nudge({**capped,
+                         "loop": {"adapter": "gdm/x", "enabled": True,
                                   "probe": False}}, "quality", 1.3,
                         loop_adapters=("gdm/x", "h/y"))
     assert out["loop"]["adapter"] == "h/y"
-    out, why = next_nudge({"loop": {"adapter": "h/y"}}, "quality", 1.3,
+    out, why = next_nudge({**capped, "loop": {"adapter": "h/y"}},
+                          "quality", 1.3,
                           loop_adapters=("gdm/x", "h/y"))
     assert out is None and "exhausted" in why
 
@@ -243,13 +254,16 @@ def _capped_recipe(tmp_path):
     return path
 
 
-def test_the_coil_walks_adapters_end_to_end(tmp_path):
+def test_the_coil_walks_adapters_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     recipe = _capped_recipe(tmp_path)
     build, evaluate = _fakes(tmp_path, [1.0])
     account = run_coil(str(recipe), mode="quality", target=1.3, max_coils=3,
                        loop_adapters=("gdm/x", "h/y"),
                        run_build=build, run_eval=evaluate)
-    assert account["outcome"] == "ladder exhausted (loop adapters exhausted (2 tried))"
+    assert account["outcome"] == (
+        "ladder exhausted (loop adapters exhausted (2 tried) - every rung "
+        "in this mode is exhausted)")
     assert yaml.safe_load((tmp_path / "coils" / "recipe.coil-2.yaml")
                           .read_text(encoding="utf-8"))["loop"][
         "adapter"] == "gdm/x"

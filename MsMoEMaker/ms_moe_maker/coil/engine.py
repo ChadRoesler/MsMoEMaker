@@ -137,6 +137,7 @@ def next_nudge(recipe: Dict[str, Any], mode: str,
     import copy
 
     rungs = list(LADDER) + [_loop_rung(loop_adapters)]
+    last = ""
     for rung in rungs:
         if mode not in rung["modes"]:
             continue
@@ -144,13 +145,15 @@ def next_nudge(recipe: Dict[str, Any], mode: str,
                       if rung["key"] == "loop"
                       else rung["next"](recipe))
         if value is None:
+            last = why
             continue
         out = copy.deepcopy(recipe)
         out.setdefault(rung["block"], {})[rung["knob"]] = value
         for k, v in (rung.get("extra") or {}).items():
             out.setdefault(rung["block"], {})[k] = v
         return out, why
-    return None, "every rung in this mode is exhausted"
+    return None, (last + " - every rung in this mode is exhausted"
+                  if last else "every rung in this mode is exhausted")
 
 
 def judge(report: Dict[str, Any]) -> Dict[str, Any]:
@@ -187,12 +190,15 @@ def decide(facts: Dict[str, Any], mode: str, target: float, floor: float,
         if enrichment >= target:
             return "stop", f"mean enrichment {enrichment:.2f} >= target {target:g}"
         return "nudge", f"mean enrichment {enrichment:.2f} < target {target:g}"
-    if width is not None and width <= target + 1e-9:
-        return "stop", (f"target width {target:g} reached at enrichment "
-                        f"{enrichment:.2f}")
+    # Size mode: the floor check comes FIRST. When the width is already at
+    # the target AND the floor broke, "the knee is the previous width" is
+    # the finding - "target reached" would hide a broken router.
     if enrichment < floor:
         return "stop", (f"mean enrichment {enrichment:.2f} broke the floor "
                         f"{floor:g} - the knee is the previous width")
+    if width is not None and width <= target + 1e-9:
+        return "stop", (f"target width {target:g} reached at enrichment "
+                        f"{enrichment:.2f}")
     return "nudge", (f"floor holds ({enrichment:.2f} >= {floor:g}) - "
                      f"tighten one rung")
 

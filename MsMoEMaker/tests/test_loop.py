@@ -132,8 +132,10 @@ def test_the_probe_runs_out_of_process():
     import ast
     import pathlib
     tree = ast.parse(pathlib.Path(loop_mod.__file__).read_text(encoding="utf-8"))
+    # MODULE-LEVEL imports only: tree.body, not a full walk - the in-venv
+    # entry's function-level imports are exactly what should stay there.
     top_imports = set()
-    for node in ast.walk(tree):
+    for node in tree.body:
         if isinstance(node, ast.Import):
             top_imports.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
@@ -158,8 +160,12 @@ def test_the_probe_never_changes_the_base():
     else - pinned at source level until the uptrain path exists."""
     from ms_moe_maker.loop import probe as loop_mod
     src = inspect.getsource(loop_mod._main)
+    # Strip the docstring: it EXPLAINS that the uptrain path does not exist,
+    # and a word-scan that reads prose as code is how false alarms happen.
+    parts = src.split('"""', 2)
+    body = parts[0] + parts[2] if len(parts) == 3 else parts[0]
     for forbidden in ("to_looped", "uptrain", "save_pretrained"):
-        assert forbidden not in src, (
+        assert forbidden not in body, (
             f"the probe entry contains {forbidden!r} - the probe must not "
             f"touch the base")
 
