@@ -11,8 +11,10 @@ check. The ids are a public contract — the JSON event stream and the manifest
 key off them.
 
 1. `preflight` — check the box: torch, disk, base model, llama.cpp.
-2. `abliterate.base` — *optional*. Decensor the base with the vendored Heretic
-   core, in its own subprocess.
+2. `abliterate.base` — *optional*. Decensor the base with a vendored core —
+   heretic (the measured default), oathburn (its maintained fork, same study)
+   or apostate (single-shot deterministic diode/KCRN) — in its own subprocess,
+   chosen by `abliterate.engine`.
 3. `data.corpus` — collect each expert's corpus (stack / hf / gh / local).
 4. `data.synth` — generate synthetic corpora (tools + reasoning experts).
 5. `finetune.{expert}` — LoRA-tune each specialist on its corpus.
@@ -84,5 +86,6 @@ Treat `manifest.stage(<id>).artifact` as a run-relative path when present.
   the router never routes to — measured as routing enrichment, not text quality.
 - **A silent wrong-but-plausible artifact is worse than a loud failure.** The
   stitch is verified bit-for-bit against its sources before the router trains.
-- **`abliterate.base` is a subprocess**, so Heretic's torch global state (grad
-  mode, seeds, VRAM) can never leak into the finetune stages.
+- **`abliterate.base` is a subprocess**, so the engine's torch global state
+  (grad mode, seeds, VRAM) can never leak into the finetune stages — whichever
+  of the three vendored cores `abliterate.engine` names.

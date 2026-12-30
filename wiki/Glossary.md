@@ -23,8 +23,10 @@ Validated against commit/tag: main (unreleased)
 
 - **Stage**: Contracted unit of pipeline work (for example `data.corpus`).
 - **Stage vocabulary**: Stable stage IDs consumed by downstream tooling.
-- **`abliterate.base`**: Optional stage that decensors the base model (vendored
-  Heretic core) before any specialist trains from it. Runs in its own process.
+- **`abliterate.base`**: Optional stage that decensors the base model with a
+  vendored core — `abliterate.engine` picks heretic, oathburn (same study,
+  same knobs) or apostate (single-shot deterministic, no study) — before any
+  specialist trains from it. Runs in its own process.
 - **Event stream**: JSON Lines events emitted under `--json`.
 - **Manifest**: Run-state metadata used for tracking and compatibility checks.
 

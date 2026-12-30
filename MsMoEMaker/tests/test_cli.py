@@ -120,8 +120,11 @@ def test_a_missing_module_in_the_child_is_reported_as_an_env_answer(
     from tests.test_runner import FakeRecipe
 
     script = tmp_path / "pipeline.py"
+    # The module name must be one NO environment has: this same test used
+    # `import torch`, which reads as a missing-module answer on CI's base
+    # env and as a clean exit 0 in any venv that happens to carry torch.
     script.write_text(
-        "import torch  # noqa: F401\n", encoding="utf-8")
+        "import this_module_cannot_exist_anywhere_12345\n", encoding="utf-8")
     r = Runner(FakeRecipe(["python"]), script, Translation(),
                Events(enabled=False), cwd=tmp_path)
     assert r.run() == 1

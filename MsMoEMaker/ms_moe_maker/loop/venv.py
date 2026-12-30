@@ -20,8 +20,31 @@ from typing import Any, Callable, Dict, Optional
 
 def default_venv_dir() -> str:
     """One venv per user, shared across recipes - ~/.msmoe already exists
-    for the user defaults, so the venv lives under it."""
+    for the user defaults, so the venv lives under it. This is the FALLBACK
+    location; a recorded custom location (see --venv-dir) wins over it."""
     return os.path.join(os.path.expanduser("~"), ".msmoe", "venvs", "loopwise")
+
+
+def location_file() -> str:
+    """Where a custom venv location is remembered - one line, one absolute
+    path, written only by `loop-venv --make --venv-dir`. A person who keeps
+    their environments in one organised place sets it once and every build
+    finds the venv there."""
+    return os.path.join(os.path.expanduser("~"), ".msmoe", "loop-venv-dir")
+
+
+def recorded_dir() -> str:
+    try:
+        with open(location_file(), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def record_dir(path: str) -> None:
+    os.makedirs(os.path.dirname(location_file()), exist_ok=True)
+    with open(location_file(), "w", encoding="utf-8") as fh:
+        fh.write(path + "\n")
 
 
 def python_exe(venv_dir: str, windows: Optional[bool] = None) -> str:
@@ -33,14 +56,21 @@ def python_exe(venv_dir: str, windows: Optional[bool] = None) -> str:
 
 
 def resolve_python(config) -> str:
-    """The interpreter the loop stage runs in: `loop.python` when the recipe
-    names one, else the managed venv's python when it exists, else "".
+    """The interpreter the loop stage runs in, most explicit first:
+    `loop.python` (the recipe), then the RECORDED custom location, then the
+    managed default - each candidate only counts when its python exists,
+    so a stale record degrades to the fallback rather than refusing.
     Preflight turns "" into a refusal; the stage raises rather than guess."""
     asked = getattr(config, "loop_python", "") or ""
     if asked:
         return asked if os.path.isfile(asked) else ""
-    py = python_exe(default_venv_dir())
-    return py if os.path.isfile(py) else ""
+    for cand in (recorded_dir(), default_venv_dir()):
+        if not cand:
+            continue
+        py = python_exe(cand)
+        if os.path.isfile(py):
+            return py
+    return ""
 
 
 def status(venv_dir: Optional[str] = None,
@@ -56,7 +86,12 @@ def status(venv_dir: Optional[str] = None,
                             "exists": os.path.isfile(py), "versions": {}}
     if not info["exists"]:
         return info
-    for pkg in ("loopwise", "ms-moe-maker"):
+    # accelerate is part of the contract: transformers 5.x refuses
+    # device_map="auto" without it, and the probe needs exactly that - a
+    # venv that can import loopwise but not accelerate passes a check and
+    # dies on the first model load. The check must catch what the probe
+    # needs, not what it happens to import at entry.
+    for pkg in ("loopwise", "ms-moe-maker", "accelerate"):
         r = run([py, "-c",
                  "import importlib.metadata as m; print(m.version(%r))"
                  % pkg])
@@ -67,12 +102,13 @@ def status(venv_dir: Optional[str] = None,
 
 def make(venv_dir: Optional[str] = None,
          run: Optional[Callable[[list], Any]] = None) -> Dict[str, Any]:
-    """Create the venv and install loopwise + ms-moe-maker into it.
+    """Create the venv and install loopwise + ms-moe-maker + accelerate.
 
     Returns the same shape as status(), so one call site renders both. The
     ms-moe-maker install is what lets the probe run as
     `<loop-python> -m ms_moe_maker.loop.probe` - the package is pyyaml-only,
-    so it rides along free.
+    so it rides along free. accelerate is not optional-within-this-venv:
+    transformers 5.x needs it for device_map, which the probe uses.
     """
     venv_dir = venv_dir or default_venv_dir()
     if run is None:
@@ -87,5 +123,5 @@ def make(venv_dir: Optional[str] = None,
 
     run([sys.executable, "-m", "venv", venv_dir])
     py = python_exe(venv_dir)
-    run([py, "-m", "pip", "install", "loopwise", "ms-moe-maker"])
+    run([py, "-m", "pip", "install", "loopwise", "ms-moe-maker", "accelerate"])
     return status(venv_dir)

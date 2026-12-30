@@ -51,6 +51,9 @@ train = [
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
     "rich>=13.0",
+    # Vendored apostate core (ms_moe_maker/abliterate/apostate/): imported
+    # lazily inside its OOM guard, but the engine needs it at runtime.
+    "psutil>=5.9",
 ]
 dev = [
     "pytest>=8.0",
@@ -83,7 +86,13 @@ include = ["ms_moe_maker*"]
 # are different things, and keeping them separate means the glob below ships
 # exactly the tables we intend and nothing that happens to be a stray yaml.
 [tool.setuptools.package-data]
-ms_moe_maker = ["assets/*.yaml"]
+ms_moe_maker = [
+    "assets/*.yaml",
+    # The vendored apostate core's bundled prompt data (harmful/harmless
+    # refusals). Apostate's with_defaults() resolves them beside core/, so
+    # the wheel must carry them for engine: apostate to work installed.
+    "abliterate/apostate/data/*.txt",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

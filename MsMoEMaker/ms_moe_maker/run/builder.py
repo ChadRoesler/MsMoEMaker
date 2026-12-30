@@ -138,6 +138,54 @@ def _corpus_all_present(expected: set, present: set) -> bool:
     return bool(expected) and expected <= present
 
 
+def _discard_downstream_of_the_base(config) -> int:
+    """THE BASE CHANGED, SO EVERYTHING DERIVED FROM IT IS A LIE.
+
+    A newly applied loop adapter means the abliterated checkpoint, every
+    specialist, the skeleton, the trained router, the GGUF and both reports
+    describe the PREVIOUS base - and each of their presence checks would
+    skip them. "Presence is not enough, and that cost a run" is the lesson
+    the stitch provenance already taught one stage down; here the answer is
+    the same idiom a restitch uses for the router: discard, loudly.
+
+    PRINT-ONLY, NO STAGE EVENTS: this can run when the recipe names no
+    adapter at all (the adapter-removed branch), where a loop.apply stage
+    event would leave the manifest with a "running" that never closes.
+    Callers own their stage events.
+    """
+    from ..abliterate import stage as abl_mod
+    from ..eval.harness import EVAL_REPORT_NAME
+    from ..moe import export as export_mod
+    from ..moe import stitch as stitch_mod
+
+    gone = []
+
+    def _rm(path: str) -> None:
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+            gone.append(os.path.basename(path))
+        elif os.path.isfile(path):
+            os.remove(path)
+            gone.append(os.path.basename(path))
+
+    _rm(abl_mod.abliterate_dir(config))
+    for name in config.expert_names:
+        _rm(stitch_mod._specialist_dir(config.output_root, name))
+    for artifact in (stages.ARTIFACTS[stages.STITCH],
+                     stages.ARTIFACTS[stages.ROUTER]):
+        _rm(os.path.join(config.output_root, artifact))
+    gguf = export_mod.gguf_path_for(config)
+    _rm(gguf)
+    _rm(gguf + ".smokepass.txt")
+    _rm(os.path.join(config.output_root, EVAL_REPORT_NAME))
+    _rm(os.path.join(config.output_root, "loop_probe.json"))
+    _rm(os.path.join(config.output_root, "loop_probe.md"))
+    if gone:
+        print(f"[loop.apply] new base - discarding what the old one made: "
+              f"{', '.join(gone)}")
+    return len(gone)
+
+
 def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
                  callback: Optional[StageCallback] = None,
                  only: Sequence[str] = ()) -> BuildResult:
@@ -258,11 +306,11 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     # A TRAINED loopwise adapter, unrolled into a plain base. Runs before
     # abliterate so the decensor grades the base the build will actually
     # use - the adapter's own base wins, this replaces, never modifies.
+    import dataclasses as _dc
+
+    from ..loop import apply as apply_mod
+
     if config.loop_adapter:
-        import dataclasses as _dc
-
-        from ..loop import apply as apply_mod
-
         if apply_mod.loop_apply_is_done(config):
             cb.stage(stages.LOOP_APPLY, mf.SKIPPED,
                      "looped base already on disk")
@@ -270,6 +318,14 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
         else:
             cb.stage(stages.LOOP_APPLY, "running",
                      f"applying loop adapter {config.loop_adapter}")
+            # DISCARD BEFORE THE UNROLL, ALWAYS. A kill between the sidecar
+            # write and a later discard would leave apply marked done with
+            # old specialists still on disk - the next build stitches a mix
+            # of two bases. Discard first: a kill at ANY point then leaves
+            # either no sidecar (the unroll re-runs) or a clean rebuild from
+            # the new base. Partial discards fail into retrains by the
+            # presence checks, never into skips.
+            _discard_downstream_of_the_base(config)
             base_dir = apply_mod.run_loop_apply(config)
             cb.stage(stages.LOOP_APPLY, mf.DONE,
                      f"looped base → {base_dir}", artifact=base_dir)
@@ -277,6 +333,15 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
         print(f"[loop.apply] base repointed -> {base_dir}")
         result.stages_completed.append(stages.LOOP_APPLY)
         result.artifacts[stages.LOOP_APPLY] = base_dir
+    elif os.path.isfile(os.path.join(
+            apply_mod.looped_base_dir(config), "loop_apply.json")):
+        # THE ADAPTER LEFT THE RECIPE. The abliterated base and every
+        # specialist on disk were derived from the looped base the recipe
+        # no longer asks for; their presence checks would reuse them under
+        # the plain base - a mix by another door. Discard, loudly.
+        print("[loop.apply] the recipe no longer names an adapter - "
+              "discarding artifacts derived from the looped base")
+        _discard_downstream_of_the_base(config)
 
     # ── Stage: abliterate the base (optional) ───────────────────────────────
     #

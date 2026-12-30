@@ -449,6 +449,13 @@ class Router:
     # probabilities honest. 0 disables; the fitted T and the before/after ECE
     # land in router_calibration.json and the eval report.
     gate_calib_fraction: float = 0.1
+    # Recompute activations during the backward pass instead of storing
+    # them. It is a MEMORY-FOR-SPEED trade, and the router pays it on every
+    # step: the forward through the frozen MoE is recomputed in backward.
+    # Measured on the Spark: 37 GB resident, 77 GB free, chip at 96% - the
+    # trade was made for a box that is not this one. False is faster
+    # wherever the activations fit; True stays the small-box default.
+    grad_ckpt: bool = True
 
 
 @dataclass
@@ -512,11 +519,23 @@ class Roots:
 class Abliterate:
     """The `abliterate:` block. Decensor the base before training specialists.
 
-    Runs the vendored Heretic core (ms_moe_maker.abliterate.heretic) on the resolved base,
-    then points the build at the decensored result. `abliterate: true` is the
-    on-ramp; a mapping customises the knobs below.
+    Three vendored cores sit behind one knob: `engine` picks which runs on
+    the resolved base before the build is pointed at the decensored result.
+    heretic is the frozen vendored copy every measured gauntlet number was
+    made with; oathburn is its maintained fork (same knobs, same study);
+    apostate is single-shot and deterministic (no study, full checkpoints
+    only). Knobs that only one engine reads are REFUSED by validate rather
+    than silently ignored - a recipe that asks for 200 trials and gets
+    apostate's one pass would measure something it never asked for.
+    `abliterate: true` is the on-ramp; a mapping customises the knobs below.
     """
     enabled: bool = False
+    # Which vendored core runs: heretic | oathburn | apostate.
+    engine: str = "heretic"
+    # Apostate's method, read ONLY when engine: apostate - diode (default,
+    # conditional gated refusal subtraction, one repurposed MLP neuron per
+    # layer) or kcrn (closed-form key-conditional nulling).
+    apostate_method: str = "diode"    # diode | kcrn
     n_trials: int = -1            # -1 = Heretic default (200 Optuna trials)
     seed: Optional[int] = None
     quantization: str = "none"    # none | bnb_4bit
@@ -966,6 +985,51 @@ def validate(rec: Recipe) -> Tuple[List[str], List[str]]:
 
     # -- abliteration ---------------------------------------------------------
     if rec.abliterate.enabled:
+        # THE ENGINE, AND WHICH KNOBS BELONG TO IT. heretic | oathburn share
+        # the whole study surface (trials, seed, checkpoint journal, adapter
+        # export); apostate is one deterministic pass, so every study-shaped
+        # knob is refused with its remedy instead of quietly meaning nothing.
+        if rec.abliterate.engine not in ("heretic", "oathburn", "apostate"):
+            errs.append(f"abliterate.engine must be heretic | oathburn | "
+                        f"apostate, got {rec.abliterate.engine!r}")
+        if rec.abliterate.apostate_method not in ("diode", "kcrn"):
+            errs.append(f"abliterate.apostate_method must be diode | kcrn, got "
+                        f"{rec.abliterate.apostate_method!r}")
+        if rec.abliterate.engine == "apostate":
+            if rec.abliterate.n_trials != -1:
+                errs.append("abliterate.n_trials has no meaning under engine: "
+                            "apostate - it is single-shot deterministic and "
+                            "runs no Optuna study. Remove the knob, or set "
+                            "engine: heretic | oathburn for a searched "
+                            "ablation.")
+            if rec.abliterate.seed is not None:
+                errs.append("abliterate.seed has no meaning under engine: "
+                            "apostate - nothing is drawn at random, so there "
+                            "is nothing to fix. Remove the knob.")
+            if rec.abliterate.trial_index is not None:
+                errs.append("abliterate.trial_index has no meaning under "
+                            "engine: apostate - there is no study, so there "
+                            "is no trial to pick. Remove the knob.")
+            if rec.abliterate.checkpoint_action != "continue":
+                errs.append("abliterate.checkpoint_action has no meaning under "
+                            "engine: apostate - there is no study journal to "
+                            "continue or restart. Remove the knob.")
+            if rec.abliterate.export != "merge":
+                errs.append("abliterate.export: adapter has no meaning under "
+                            "engine: apostate - it writes full checkpoints "
+                            "and has no adapter export. Set export: merge.")
+            if rec.abliterate.quantization != "none":
+                errs.append("abliterate.quantization is a Heretic search-load "
+                            "knob (bnb_4bit during the study); apostate has "
+                            "no search to load. Remove the knob.")
+            if rec.abliterate.modifier != "abliteration":
+                errs.append("abliterate.modifier is a Heretic modifier choice; "
+                            "apostate picks its method with "
+                            "abliterate.apostate_method instead. Remove the "
+                            "knob.")
+        elif rec.abliterate.apostate_method != "diode":
+            errs.append("abliterate.apostate_method only applies when engine: "
+                        "apostate - remove it, or set engine: apostate.")
         if rec.abliterate.quantization not in ("none", "bnb_4bit"):
             errs.append(f"abliterate.quantization must be none | bnb_4bit, got "
                         f"{rec.abliterate.quantization!r}")

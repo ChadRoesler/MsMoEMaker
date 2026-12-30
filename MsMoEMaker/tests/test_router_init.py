@@ -101,3 +101,47 @@ class TestVerifyKnowsWhatWasAskedFor:
         src = inspect.getsource(stitch.verify_stitch)
         assert "route on this" in src, (
             "unbounded noise means the untrained MoE routes on garbage")
+
+
+class TestTheSkeletonGuard:
+    """The router refuses a missing skeleton, and only a missing one.
+
+    The guard used to be `config.force or not exists(...)` - so --force,
+    which makes the stitch stage RE-RUN one line up in the builder, hit the
+    refusal for a skeleton that had just been written and verified: the
+    Spark's gauntlet died at the router with "No MoE skeleton found" for a
+    skeleton whose stitch OK line was six lines above it in the same log.
+    force must never trigger the guard; only a real miss may, and the
+    message must name the exact path.
+    """
+
+    def test_a_missing_skeleton_is_refused_with_its_path(self, tmp_path):
+        import types
+
+        import pytest
+
+        from ms_moe_maker.train import router as router_mod
+
+        cfg = types.SimpleNamespace(output_root=str(tmp_path), force=False,
+                                    seed=42)
+        with pytest.raises(RuntimeError) as exc:
+            router_mod.train_router(cfg, ["a", "b", "c"], {})
+        msg = str(exc.value)
+        assert "No MoE skeleton found at" in msg
+        assert "moe_untrained" in msg, (
+            "the refusal must name where it looked, or a real miss is "
+            "another archaeology dig")
+
+    def test_force_does_not_disown_a_fresh_stitch(self):
+        """The regression pin: the guard is existence-only. force is handled
+        upstream (stitch re-ran, router_is_done already answers False), and
+        this clause must never come back."""
+        import inspect
+
+        from ms_moe_maker.train import router as router_mod
+        src = inspect.getsource(router_mod.train_router)
+        assert "config.force or not os.path" not in src, (
+            "force must not trigger the skeleton refusal - under --force "
+            "the stitch re-ran, the skeleton is fresh, and refusing lies "
+            "about the reason")
+        assert "skeleton_config" in src

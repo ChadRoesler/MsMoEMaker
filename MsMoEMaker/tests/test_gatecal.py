@@ -100,6 +100,9 @@ def test_the_router_stage_rescales_records_and_holds_out():
         "whole reason the GGUF export needs no changes")
     assert "router_calibration.json" in src, (
         "the fit must be recorded for the eval report to quote")
+    assert "gradient_checkpointing=config.router_grad_ckpt" in src, (
+        "grad-ckpt was a hardcoded memory-for-speed trade; the Spark "
+        "measured the box that should turn it off")
 
 
 def test_the_harness_reports_calibration_and_uncertainty():

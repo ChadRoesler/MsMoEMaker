@@ -63,7 +63,12 @@ def run_loop_probe(config) -> str:
             "reaching it here means the environment changed mid-build.")
     import subprocess
 
-    cmd = [py, "-m", "ms_moe_maker.loop.probe",
+    # `-c` rather than `-m`: the package __init__ imports this module, so
+    # `-m` re-executes it as __main__ and runpy warns about the double
+    # import. `-c` calls the entry directly - no warning, same program.
+    cmd = [py, "-c",
+           "from ms_moe_maker.loop.probe import _main; "
+           "import sys; sys.exit(_main())",
            "--base", config.base,
            "--out", config.output_root,
            "--min-saving", str(config.loop_min_saving),
@@ -114,7 +119,7 @@ def _main(argv=None) -> int:
 
     print(f"[loop.probe] loading {args.base} ...")
     model = AutoModelForCausalLM.from_pretrained(
-        args.base, torch_dtype=torch.bfloat16, device_map="auto")
+        args.base, dtype=torch.bfloat16, device_map="auto")
     tokenizer = AutoTokenizer.from_pretrained(args.base)
     ids = tokenizer(PROBE_CALIBRATION_TEXT, return_tensors="pt")["input_ids"]
 

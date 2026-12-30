@@ -331,8 +331,9 @@ Guidance:
 
 ## `abliterate` block (base decensoring)
 
-- Purpose: decensor the base model (vendored Heretic core) before any specialist
-  trains from it.
+- Purpose: decensor the base model with a vendored core before any specialist
+  trains from it. `engine` picks the core; the knobs below belong to the
+  heretic/oathburn study and are refused under `engine: apostate`.
 - Forms: `abliterate: true` for defaults, or a mapping for explicit control.
 
 Options include:
@@ -341,6 +342,13 @@ Options include:
   is shorthand for `abliterate: {enabled: true}`; inside a mapping you set it
   explicitly, so a block that carries tuned knobs can be switched off without
   deleting it.
+- `engine` — `heretic` (default; the frozen vendored core every measured number
+  was made with), `oathburn` (its maintained fork — same knobs, same study) or
+  `apostate` (single-shot deterministic diode/KCRN; full checkpoints only, no
+  adapter export, no study).
+- `apostate_method` — `diode` (default, gated refusal subtraction — one
+  repurposed MLP neuron per layer) or `kcrn` (closed-form key-conditional
+  nulling). Read only when `engine: apostate`; refused under the other engines.
 - `n_trials` — Optuna trials; `-1` means the default (200).
 - `seed` — reproducible study seed (unset = random).
 - `quantization` — `none` or `bnb_4bit`.
@@ -354,6 +362,11 @@ Notes:
 - It runs in its own process, so its global state and VRAM never leak into the
   finetune stages.
 - It is a base-level decensor: every specialist inherits it through the stitch.
+- `validate` refuses knobs that only one engine reads (`n_trials`, `seed`,
+  `trial_index`, `checkpoint_action`, `quantization`, `export: adapter`,
+  `modifier` under `engine: apostate`; `apostate_method` under the study
+  engines) — a recipe that asks for 200 trials and gets one deterministic pass
+  would measure something it never asked for.
 
 ## `reasoning` (two knobs, two different questions)
 

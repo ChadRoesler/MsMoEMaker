@@ -170,11 +170,19 @@ def train_router(config, safe_names: List[str],
 
     print("\n⚡ Training router only...")
 
-    # Load the MoE model
-    if config.force or not os.path.exists(os.path.join(
-            config.output_root, st.ARTIFACTS[st.STITCH], "config.json")):
+    # THE SKELETON CHECK, EXISTENCE ONLY - and `force` must NOT trigger it.
+    # Under --force the stitch stage re-ran one line up in the builder, so
+    # the skeleton is FRESH on disk and the router's whole job is to retrain
+    # on it; the old guard's `config.force or` clause refused exactly that,
+    # reporting "No MoE skeleton found" for a skeleton that had just been
+    # verified - a lie that sent the reader looking in the wrong place. The
+    # message names the exact path, so a real miss is one glance to diagnose.
+    skeleton_config = os.path.join(
+        config.output_root, st.ARTIFACTS[st.STITCH], "config.json")
+    if not os.path.exists(skeleton_config):
         raise RuntimeError(
-            "No MoE skeleton found. Run the stitch stage first.")
+            f"No MoE skeleton found at {skeleton_config}. "
+            "Run the stitch stage first.")
 
     # Load options
     load_kwargs = {"dtype": torch.bfloat16, "device_map": {"": 0},
@@ -395,7 +403,7 @@ def train_router(config, safe_names: List[str],
             output_dir=f"{config.output_root}/moe_router_ckpts",
             per_device_train_batch_size=config.router_batch,
             gradient_accumulation_steps=config.router_accum,
-            gradient_checkpointing=True,
+            gradient_checkpointing=config.router_grad_ckpt,
             num_train_epochs=config.router_epochs,
             learning_rate=config.lr_router,
             warmup_steps=max(10, round(0.05 * config.router_mix_total

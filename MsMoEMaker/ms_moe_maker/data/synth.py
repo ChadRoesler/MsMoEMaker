@@ -257,28 +257,64 @@ def _expert_to_code_lang(expert_name: str) -> Optional[str]:
     return None
 
 
-def _collect_hf(repo: str, text_field: str, split: str,
-                out_path: str, config, callback=None, lang: str = "") -> Optional[str]:
-    """Load a HuggingFace dataset and write JSONL."""
-    try:
-        from datasets import load_dataset
-    except ImportError:
-        print(f"   [skip] {lang}: datasets package not installed")
-        return None
+# ONE LINE BIGGER THAN THIS IS NOT A TRAINING ROW. pyarrow's JSON parser
+# refuses a whole file when a single document exceeds its capacity; the
+# direct fallback below skips such lines with a counted note instead. A row
+# that big would be truncated by training to max_seq_length anyway - it is
+# a dataset defect, not data.
+MAX_HF_ROW_BYTES = 64 << 20
 
-    ds = load_dataset(repo, split=split, cache_dir=config.hf_home)
 
-    # Schema assertion
-    cols = set(ds.column_names)
-    if text_field not in cols:
-        print(f"   ERROR: {repo} has no {text_field!r} column — available: {sorted(cols)}")
-        return None
-    print(f"   {len(ds)} rows, columns {sorted(cols)}")
+def _iter_jsonl_rows(path: str):
+    """Yield dicts from a jsonl/ndjson file, one line at a time.
 
+    The direct-parsing core of the HF fallback: plain python, streaming, so
+    a pathological line is skipped - not loaded, not fatal. Counts are the
+    CALLER's to report; this yields and forgets.
+    """
+    import gzip
+
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or len(line) > MAX_HF_ROW_BYTES:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def _hf_jsonl_direct(repo: str, config):
+    """The fallback when load_dataset's generator refuses the files: pick
+    the dataset's jsonl and stream it directly. Returns (rows_iterable,
+    filename). One huge document becomes one skipped line, never a dead
+    corpus."""
+    from huggingface_hub import hf_hub_download, list_repo_files
+
+    files = list_repo_files(repo, repo_type="dataset")
+    candidates = [f for f in files
+                  if f.endswith(".jsonl") or f.endswith(".ndjson")
+                  or f.endswith(".jsonl.gz") or f.endswith(".json")]
+    if not candidates:
+        raise RuntimeError(
+            f"{repo} has no json/jsonl files to parse directly "
+            f"(saw: {files[:8]})")
+    chosen = candidates[0]
+    path = hf_hub_download(repo, chosen, repo_type="dataset")
+    return _iter_jsonl_rows(path), chosen
+
+
+def _hf_rows(rows, text_field: str, repo: str, config):
+    """The shared filter-and-cap core: keep only documents that could be
+    training rows, dedupe by content hash, stamp provenance, stop at the
+    token target or the document ceiling. Returns (kept, stop_reason)."""
     kept, seen, kept_chars = [], set(), 0
     stop_reason = "source exhausted"
-
-    for row in ds:
+    for row in rows:
         content = row.get(text_field) or ""
         if len(content) < 10:
             continue
@@ -297,6 +333,46 @@ def _collect_hf(repo: str, text_field: str, split: str,
         if len(kept) >= config.num_code_samples:
             stop_reason = f"hit the {config.num_code_samples}-document ceiling"
             break
+    return kept, stop_reason, kept_chars
+
+
+def _collect_hf(repo: str, text_field: str, split: str,
+                out_path: str, config, callback=None, lang: str = "") -> Optional[str]:
+    """Load a HuggingFace dataset and write JSONL.
+
+    THE DIRECT FALLBACK. load_dataset's generator parses with pandas and
+    pyarrow, and pyarrow refuses a whole FILE when one document exceeds its
+    capacity - one pathological row in the powershell dataset took the
+    entire corpus down with "CAPACITY: This parser can't support a document
+    that big". When the generator refuses, the collector parses the jsonl
+    itself, line by line: the same filters, the same provenance stamping,
+    one skipped line instead of a dead expert.
+    """
+    try:
+        from datasets import load_dataset
+    except ImportError:
+        print(f"   [skip] {lang}: datasets package not installed")
+        return None
+
+    try:
+        ds = load_dataset(repo, split=split, cache_dir=config.hf_home)
+    except Exception as exc:
+        print(f"   {lang}: load_dataset refused {repo} "
+              f"({exc.__class__.__name__}: {str(exc)[:200]})")
+        print(f"   {lang}: parsing the dataset files directly instead - "
+              f"one huge document is one skipped line, not a dead corpus")
+        rows, chosen = _hf_jsonl_direct(repo, config)
+        print(f"   {lang}: streaming {chosen}")
+    else:
+        cols = set(ds.column_names)
+        if text_field not in cols:
+            print(f"   ERROR: {repo} has no {text_field!r} column — "
+                  f"available: {sorted(cols)}")
+            return None
+        print(f"   {len(ds)} rows, columns {sorted(cols)}")
+        rows = ds
+
+    kept, stop_reason, kept_chars = _hf_rows(rows, text_field, repo, config)
 
     if len(kept) < config.min_samples_per_expert:
         print(f"   ERROR: {lang}: only {len(kept)} samples from {repo} "

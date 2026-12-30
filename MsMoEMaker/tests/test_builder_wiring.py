@@ -171,6 +171,34 @@ def wired(tmp_path, monkeypatch, request):
 
     router.train_router = _fake_router
 
+    # The expert gate is the one stage this fixture forgot. It is advisory
+    # in the real pipeline, but its REAL implementation loads the base model
+    # to measure cross-domain loss - so an unpached fixture silently
+    # downloaded Qwen from the Hub mid-test, the exact network dependency
+    # this file's fakes exist to rule out. Fake it like every other stage;
+    # the held-out SPLIT above stays real (local jsonl, and the other tests
+    # assert its .heldout files exist).
+    gates = types.ModuleType("experts")
+    gates.GATE_REPORT_NAME = "gate_experts.json"
+    gates.UNMEASURABLE = "unmeasurable"
+
+    class _FakeGate:
+        def __init__(self, **kw):
+            self.status = "routable"
+            self.findings = []
+            self.unmeasured = []
+
+        def to_dict(self):
+            return {"status": self.status}
+
+    def _fake_run_experts(config, specialist_dirs, held_paths=None,
+                          spec=None, callback=None, **kw):
+        seen["gate_arg_dirs"] = dict(specialist_dirs)
+        return _FakeGate()
+
+    gates.run_experts = _fake_run_experts
+    gates.format_report = lambda gate: "gate: experts look routable"
+
     export = types.ModuleType("export")
     export.export_is_done = lambda config: False
     export.export_gguf = lambda config, final_dir: str(out_root / "m.gguf")
@@ -199,6 +227,7 @@ def wired(tmp_path, monkeypatch, request):
     monkeypatch.setattr(_data_pkg, "synth", data_mod)
     monkeypatch.setattr(_train_pkg, "finetune", ft)
     monkeypatch.setattr(_train_pkg, "router", router)
+    monkeypatch.setattr(_train_pkg, "experts", gates)
     monkeypatch.setattr(_moe_pkg, "stitch", stitch)
     monkeypatch.setattr(_moe_pkg, "export", export)
     monkeypatch.setitem(sys.modules, "torch", torch_stub)

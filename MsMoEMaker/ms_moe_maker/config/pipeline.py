@@ -651,6 +651,14 @@ class PipelineConfig:
     # Which Heretic modifier runs: abliteration (the classic direction
     # projection) or ara (Arbitrary-Rank Ablation, upstream 2.x's default).
     abliterate_modifier: str = "abliteration"
+    # Which vendored decensoring core runs: heretic | oathburn | apostate.
+    # heretic is the frozen copy every gauntlet number was measured on;
+    # oathburn is its maintained fork (same knobs, same study); apostate is
+    # single-shot deterministic - no study, full checkpoints only.
+    abliterate_engine: str = "heretic"
+    # Apostate's method when engine: apostate - diode (default, gated
+    # refusal subtraction) or kcrn (closed-form key-conditional nulling).
+    abliterate_apostate_method: str = "diode"
     # Whether the base is a reasoning model (thinking trace before answers).
     # Resolved once from base_kind (see is_reasoning_base); downstream prompt /
     # eval handling keys off this rather than sniffing the id again.
@@ -774,6 +782,7 @@ class PipelineConfig:
     router_aux_loss_coef: float = 0.02
     router_epochs: float = 1.0
     gate_calib_fraction: float = 0.1
+    router_grad_ckpt: bool = True
 
     # MoE
     experts_per_tok: int = 2
@@ -988,6 +997,13 @@ def _resolve_llama_cpp(recipe) -> str:
     asked = (getattr(rt, "llama_cpp", "") or "").strip() if rt else ""
     if asked:
         return os.path.expanduser(asked)
+
+    # THE RECORDED BUILD - `ms-moe-maker llama-cpp --make --dir ...` remembers
+    # where the managed clone lives, and it ranks above the environment and
+    # the search: a deliberate, remembered location beats an ambient export.
+    from ..llama_cpp import converter_in, recorded_dir
+    if recorded_dir() and converter_in(recorded_dir()):
+        return os.path.expanduser(recorded_dir())
 
     env = os.environ.get("MSMOE_LLAMA_CPP", "").strip()
     if env:
@@ -1367,6 +1383,9 @@ def build_config(recipe, force: bool = False,
     abl_ckpt = getattr(_abl, "checkpoint_action", "continue") or "continue"
     abl_export = getattr(_abl, "export", "merge") or "merge"
     abl_modifier = recipe.abliterate.modifier or "abliteration"
+    abl_engine = getattr(_abl, "engine", "heretic") or "heretic"
+    abl_apostate_method = (getattr(_abl, "apostate_method", "diode")
+                           or "diode")
 
     # Teacher generation ceilings, pulled from the recipe (-1 = default,
     # 0 = unbounded and _knob passes it through because its sentinel test is
@@ -1434,6 +1453,8 @@ def build_config(recipe, force: bool = False,
         abliterate_checkpoint_action=abl_ckpt,
         abliterate_export=abl_export,
         abliterate_modifier=abl_modifier,
+        abliterate_engine=abl_engine,
+        abliterate_apostate_method=abl_apostate_method,
         reasoning=is_reasoning_base(recipe, base_model),
         reasoning_type=_run_style[0],
         reasoning_open=_run_style[1].open if _run_style[1] else "",
@@ -1515,6 +1536,7 @@ def build_config(recipe, force: bool = False,
         router_accum=_knob(recipe.router.accum, 1),
         router_epochs=_knob(recipe.router.epochs, 1.0),
         gate_calib_fraction=_knob(recipe.router.gate_calib_fraction, 0.1),
+        router_grad_ckpt=recipe.router.grad_ckpt,
         lr_router=_knob(recipe.router.lr, 1e-4),
         router_aux_loss_coef=_knob(recipe.router.aux_loss_coef, 0.02),
         # MoE

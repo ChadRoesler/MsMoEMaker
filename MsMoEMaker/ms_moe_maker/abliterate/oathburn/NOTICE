@@ -1,0 +1,41 @@
+Oathburn
+Copyright (C) 2026  Formacha LLC (Oathbreaker) <support@oathbreaker.ai>
+
+Oathburn is a fork of Heretic (https://github.com/p-e-w/heretic):
+Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
+
+Heretic is licensed under the GNU Affero General Public License, version 3 or
+(at your option) any later version. Oathburn is distributed under the same
+license; see LICENSE.
+
+Origin
+------
+
+The fork was created on 2026-11-28 from Heretic commit
+cd315cbceb0232755a1e4402ac42a5ffb10398e1, the last commit before the upstream
+repository was archived. The complete upstream history is preserved in this
+repository.
+
+Changes made for Oathburn
+-------------------------
+
+Source files that came from Heretic carry the note "Modified for Oathburn by
+Formacha LLC (Oathbreaker)". The changes include:
+
+- Renamed the Python package from `heretic` to `oathburn`, the distribution
+  from `heretic-llm` to `oathburn`, and the command from `heretic` to `oathburn`.
+- Added compatibility with Heretic configuration files, environment variables,
+  reproduce.json manifests, study checkpoints and third-party plugins
+  (src/oathburn/compat.py).
+- Merged pull requests that were open on the Heretic repository when it was
+  archived; their original authors are preserved in the Git history and listed
+  in CHANGELOG.md.
+- Rebranded user-facing text, model cards and documentation.
+
+The complete list of changes is the Git history from the commit above onward.
+
+Affiliation
+-----------
+
+Oathburn is not affiliated with or endorsed by Philipp Emanuel Weidmann or the
+Heretic project.

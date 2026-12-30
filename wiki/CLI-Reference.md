@@ -201,11 +201,30 @@ command when `loop: enabled` has no environment.
 ```bash
 ms-moe-maker loop-venv            # check; exit 2 names the fix
 ms-moe-maker loop-venv --make     # create ~/.msmoe/venvs/loopwise
+ms-moe-maker loop-venv --make --venv-dir /data/venvs/loopwise
 ```
 
 loopwise needs transformers ≥ 5.10, which is exactly why it gets its own
 venv instead of the trainer's; `loop.python` in the recipe overrides the
-managed path.
+managed path. `--venv-dir` creates the venv where you keep things and
+REMEMBERS the location (one line in `~/.msmoe/loop-venv-dir`), so builds
+resolve: `loop.python` → remembered location → the default.
+
+### `llama-cpp`
+
+The managed llama.cpp build: check both binaries, and — with `--make` —
+clone and build wherever you say, from whichever repo and branch you name.
+
+```bash
+ms-moe-maker llama-cpp            # check; exit 2 names the fix
+ms-moe-maker llama-cpp --make     # ggml-org/llama.cpp at ~/.msmoe/llama.cpp
+ms-moe-maker llama-cpp --make --dir /your/kept/place \
+    --repo shan18/llama.cpp --branch nemotron-academia --cpu
+```
+
+The export needs the converter AND llama-cli — a half-built llama.cpp ships
+the GGUF unproven. `--dir` is remembered; the resolve ladder is recipe
+`runtime.llama_cpp` → recorded build → `MSMOE_LLAMA_CPP` → search.
 
 ## Global flags
 

@@ -1,0 +1,80 @@
+# ── Ms.MoE — ENGINE TEST: the vendored Oathburn core (Heretic's fork) ─────────
+#
+# Identical to recipe.engine-heretic-0.5B.yaml except `engine: oathburn` -
+# the same study, the same knobs, the same seed, on a core that still gets
+# fixes. If this run's numbers disagree with the heretic lane's, the fork's
+# fixes are the difference; if they agree, the engines are interchangeable
+# for this base.
+#
+# The vendored port differences are deliberate and invisible by design:
+#   - the runner builds Oathburn's own InitOnlySettings (payload-only - no
+#     config.toml / env may redefine the study objective)
+#   - the stage ALWAYS spells out the modifier: Oathburn's default is ARA,
+#     this pipeline's default is Abliteration, and every measured number is
+#     ablation-shaped
+#   - trust_remote_code is consent-by-recipe (SECURITY.md), because upstream's
+#     consent gate deadlocks headless
+#
+# WHAT TO WATCH:
+#   - the stage prints "Abliterating base ... (oathburn core, subprocess)"
+#   - the journal lands in the same {out}/abliterate_checkpoints/ shape
+#   - the study resumes with `checkpoint_action: continue`, same as heretic
+
+schema_version: 1
+name: engine-oathburn-0.5B
+
+size: 0.5B
+base: 'Qwen/Qwen2.5-0.5B-Instruct'
+
+experts:
+  - name: python
+    source: { kind: stack, language: Python }
+  - name: csharp
+    source: { kind: stack, language: C# }
+  - name: markdown
+    source: { kind: stack, language: Markdown }
+
+corpus:
+  min_samples: 300
+  max_samples: 12000
+  router_mix_total: 4000
+  max_shards: 80
+  per_repo_cap: 20
+
+budget:
+  target_steps: 150
+  max_seq_length: 1024
+  per_device_batch: 4
+  grad_accum: 2
+  collect_headroom: 1.5
+
+abliterate:                    # THE THING UNDER TEST
+  enabled: true
+  engine: oathburn             #   the maintained fork, same knobs
+  n_trials: 30                 #   the same study size as the control
+  seed: 42                     #   same seed as the heretic recipe
+  trial_index: 0
+  checkpoint_action: continue
+  quantization: none
+  export: merge
+
+moe:
+  experts_per_tok: 2
+  norm_topk_prob: true
+  router_init: random
+
+router:
+  batch: 8
+  accum: 1
+  aux_loss_coef: 0.02
+
+runtime:
+  hardware_tier: spark
+
+gates:
+  main_evals: auto
+
+eval:
+  mode: all
+  num_samples: 16
+  dead_threshold: 1.2

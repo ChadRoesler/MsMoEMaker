@@ -419,6 +419,7 @@ budget's step count is the lever that actually moves enrichment.
 | `aux_loss_coef` | 0.02 | How hard the gate is pushed to spread traffic instead of collapsing onto one expert. Mixtral's value, kept because lowering it bought nothing measurable and spent margin against collapse. |
 | `agent_mix_fraction` | 0.15 | Share of the router's mix taken from generated (synth) experts. The rest split what is left, evenly. |
 | `gate_calib_fraction` | 0.1 | Share of the router mix held out to fit the gate's temperature - one scalar, baked into the gate weights as a plain rescale, that makes the softmax confidence honest. 0 disables; the fit and the before/after ECE land in router_calibration.json and the eval report. |
+| `grad_ckpt` | true | Whether the router training recomputes activations in backward instead of storing them - a memory-for-speed trade paid on every step, because the frozen MoE's forward is recomputed. False is faster wherever the activations fit (measured: 37 GB resident on a 128 GB Spark, chip at 96%). True is the small-box default. |
 
 The number that actually governs the gate is **steps**, and steps are not a
 knob — they're arithmetic:
@@ -568,30 +569,46 @@ token forever.
 
 #### `abliterate:` — decensor the base first
 
-Runs the vendored [Heretic](https://github.com/p-e-w/heretic) core (AGPL-3.0)
-on the resolved base model and points the build at the decensored result, so
+Three vendored cores sit behind one knob — `engine` picks which decensor runs
+on the resolved base, and the build is pointed at the decensored result so
 every specialist LoRA-trains from it. Off by default.
 
+- **heretic** (default) — the frozen vendored [Heretic](https://github.com/p-e-w/heretic) core (AGPL-3.0) that every measured gauntlet number was made with: an Optuna study over ablation candidates.
+- **oathburn** — Heretic's maintained fork ([Oathbreaker-AI/oathburn](https://github.com/Oathbreaker-AI/oathburn), AGPL-3.0): the same knobs, the same study shape, on a core that still gets fixes.
+- **apostate** — [heterodoxin/apostate](https://github.com/heterodoxin/apostate) (MIT): single-shot and deterministic, no study. `diode` (the default) repurposes one MLP neuron per layer to gate refusal subtraction; `kcrn` is closed-form key-conditional nulling. Full checkpoints only — no adapter export.
+
+Knobs that only one engine reads are **refused by `validate`** rather than
+silently ignored: `n_trials`, `seed`, `trial_index`, `checkpoint_action`,
+`quantization`, `export: adapter` and `modifier` belong to the
+heretic/oathburn study and are refused under `engine: apostate`, because a
+recipe that asks for 200 trials and gets one deterministic pass would
+measure something it never asked for.
+
 ```yaml
-abliterate: true   # on with defaults: 200 Optuna trials, merge export
+abliterate:
+  engine: heretic            # heretic | oathburn | apostate
+  apostate_method: diode     # diode | kcrn — read only when engine: apostate
 ```
 
 | Knob | Default | What it does |
 | --- | --- | --- |
+| `engine` | heretic | Which vendored decensoring core the abliterate stage runs: heretic (the frozen vendored copy every measured gauntlet number was made with), oathburn (its maintained fork - same knobs, same study), or apostate (single-shot deterministic diode/KCRN - no study, no adapter export). Knobs that only one engine reads are refused rather than silently ignored. |
+| `apostate_method` | diode | Which apostate method runs when engine: apostate - diode (the default, conditional gated refusal subtraction, one repurposed MLP neuron per layer) or kcrn (closed-form key-conditional nulling). Refused under the other engines, which have no such knob. |
 | `n_trials` | 200 | How many candidate decensorings the search tries before one is picked. The whole cost of the stage lives here - a 0.5B run is 20-30 minutes on one card. |
 | `seed` | random | Fixes the search's random draws so the same recipe picks the same decensoring twice. Unset means a fresh study every run. |
 | `quantization` | none | Loads the base at 4-bit (`bnb_4bit`) during the search so it fits in less VRAM, at some cost to what the search can measure. Needs bitsandbytes installed. |
 | `trial_index` | first | Which of the search's best candidates to keep. Unset takes the first; an index past the end is clamped rather than raised, because the study has already been paid for by then. |
 | `checkpoint_action` | continue | What happens to a study that was interrupted. `continue` picks up the trials already paid for; `restart` throws them away and searches again. |
 | `export` | merge | What the stage writes. `merge` saves a whole decensored model the specialists train from; `adapter` saves only the difference, which is smaller but has to be applied by whatever loads it. |
-| `modifier` | abliteration | `abliteration` \| `ara`. Which Heretic modifier the study searches. ARA (Arbitrary-Rank Ablation) is upstream Heretic 2.x's default and steers module outputs directly with L-BFGS; this pipeline keeps ablation as the default because every measured gauntlet number is ablation-shaped. |
+| `modifier` | abliteration | `abliteration` \| `ara`. Which decensoring method the heretic/oathburn study searches. ARA (Arbitrary-Rank Ablation) is upstream 2.x's default and steers module outputs directly with L-BFGS; this pipeline keeps ablation as the default because every measured gauntlet number is ablation-shaped. |
 
 The stage is `abliterate.base`, slotted between preflight and the corpus:
 `preflight → abliterate.base → data.corpus → …`. The decensored base lands at
-`{output_root}/abliterated_base`, and the Optuna journal (resume state) at
-`{output_root}/abliterate_checkpoints/`. It is a base-level decensor, not a
-finished-model garnish — the refusal direction is removed before any
-specialist trains, so the stitched MoE inherits it too.
+`{output_root}/abliterated_base`; the heretic/oathburn Optuna journal (resume
+state) at `{output_root}/abliterate_checkpoints/` — under `engine: apostate`
+there is no journal, one pass, nothing to resume. It is a base-level
+decensor, not a finished-model garnish — the refusal direction is removed
+before any specialist trains, so the stitched MoE inherits it too.
 
 #### `loop:` — probe whether looping the backbone would pay
 
@@ -611,7 +628,11 @@ command creates it, and nothing is ever installed behind the build's back:
 ```bash
 ms-moe-maker loop-venv            # check: path, versions; exit 2 names the fix
 ms-moe-maker loop-venv --make     # create ~/.msmoe/venvs/loopwise,
-                                  #   install loopwise + ms-moe-maker
+                                  #   install loopwise + ms-moe-maker + accelerate
+ms-moe-maker loop-venv --make --venv-dir /data/venvs/loopwise
+                                  # create it WHERE YOU KEEP THINGS, and
+                                  #   remember the location - builds find it
+                                  #   there without a recipe edit
 ```
 
 Preflight refuses `loop: enabled` without the venv and names that command;
@@ -835,6 +856,22 @@ runtime:
 Resolution order is **recipe → `MSMOE_LLAMA_CPP` → a short search** of
 `./llama.cpp`, `../llama.cpp`, `~/llama.cpp` and `/opt/llama.cpp`. The search
 looks for the converter itself, not just a directory with the right name.
+
+**The managed build** — same shape as the loop venv: check, name the fix,
+build only on request, remember the location:
+
+```bash
+ms-moe-maker llama-cpp            # check: converter + llama-cli; exit 2 names the fix
+ms-moe-maker llama-cpp --make     # clone + cmake at ~/.msmoe/llama.cpp (remembered when --dir)
+ms-moe-maker llama-cpp --make --dir /your/kept/place \
+    --repo shan18/llama.cpp --branch nemotron-academia
+                                  # the fork door: NVIDIA-side Dory2 checkpoint
+                                  # conversion + per-loop KV-cache selection
+```
+
+The export needs BOTH binaries — a half-built llama.cpp converts the GGUF
+and skips the smoke, shipping it unproven outside Python. Preflight's
+warning names this command.
 
 Not finding it is a **warning**, never a failure: you still get the HF
 checkpoint, which is a real result. `export` and `smoke` are also the only two

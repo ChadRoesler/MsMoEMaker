@@ -8,7 +8,9 @@ else's tool.
 """
 from __future__ import annotations
 
+import json
 import os
+import types
 
 import pytest
 
@@ -396,3 +398,72 @@ def test_a_hf_source_dataclass_dispatches_cleanly(monkeypatch):
                      sources={"powershell": Source(
                          kind="hf", repo="o/r", text_field="code")})
     assert seen == {"repo": "o/r", "text_field": "code", "split": "train"}
+
+
+# ── the HF direct fallback ───────────────────────────────────────────────────
+
+def _hf_cfg(**kw):
+    base = dict(chars_per_token_est=1.0, collect_token_target=1_000_000,
+                num_code_samples=100_000)
+    base.update(kw)
+    return types.SimpleNamespace(**base)
+
+
+def test_the_direct_row_parser_skips_pathological_lines(tmp_path, monkeypatch):
+    """pyarrow refuses a whole file when ONE document exceeds its capacity;
+    the direct parser must skip such lines - huge, unparseable, non-dict -
+    and yield the rest, streaming, without loading the bad ones."""
+    from ms_moe_maker.data import synth as d
+
+    monkeypatch.setattr(d, "MAX_HF_ROW_BYTES", 200)
+    p = tmp_path / "r.jsonl"
+    p.write_text(
+        json.dumps({"content": "a" * 100}) + "\n"
+        + "x" * 300 + "\n"                        # one huge line
+        + "{not json\n"                           # unparseable
+        + json.dumps(["not", "a", "dict"]) + "\n"
+        + "\n",
+        encoding="utf-8")
+    assert list(d._iter_jsonl_rows(str(p))) == [{"content": "a" * 100}]
+
+
+def test_the_shared_filter_stamps_provenance_and_caps():
+    from ms_moe_maker.data import synth as d
+
+    rows = [
+        {"content": "short"},                    # too short
+        {"content": "one\ntwo"},                 # too few lines
+        {"content": "line1\nline2\nline3\nline4"},      # valid
+        {"content": "line1\nline2\nline3\nline4"},      # duplicate
+        {"content": "second\nvalid\ndocument\nhere"},   # valid
+    ]
+    kept, reason, _chars = d._hf_rows(rows, "content", "repo/x",
+                                      _hf_cfg(num_code_samples=100))
+    assert len(kept) == 2
+    assert all(r["repo"] == "repo/x" for r in kept), (
+        "the provenance stamp must survive the shared filter")
+    kept, reason, _ = d._hf_rows(
+        [{"content": "line1\nline2\nline3\nline4"}], "content", "repo/x",
+        _hf_cfg(collect_token_target=10, num_code_samples=100))
+    assert reason == "token target met"
+    kept, reason, _ = d._hf_rows(
+        [{"content": "line1\nline2\nline3\nline4"}], "content", "repo/x",
+        _hf_cfg(collect_token_target=10**9, num_code_samples=1))
+    assert reason.startswith("hit the 1-document ceiling")
+
+
+def test_the_collector_falls_back_when_the_generator_refuses():
+    """One pathological document must not take the corpus down: when
+    load_dataset's generator refuses, the collector parses the files
+    directly with the SAME filters and provenance stamping."""
+    import inspect
+
+    from ms_moe_maker.data import synth as d
+
+    src = inspect.getsource(d._collect_hf)
+    assert "except Exception as exc" in src, (
+        "a generator refusal must be caught, not fatal")
+    assert "_hf_jsonl_direct" in src
+    assert "_hf_rows" in src, (
+        "the shared filter must serve both paths - two filter copies is how "
+        "the fallback quietly changes what counts as a training row")

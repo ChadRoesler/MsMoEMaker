@@ -303,6 +303,9 @@ def run_coil(recipe_path: str, *, mode: str, target: float,
     with open(recipe_path, encoding="utf-8") as fh:
         source_dict = yaml.safe_load(fh)
 
+    from ..eval.harness import EVAL_REPORT_NAME
+    report_path = os.path.join(output_root, EVAL_REPORT_NAME)
+
     for n in range(1, max_coils + 1):
         entry: Dict[str, Any] = {"n": n, "recipe": os.path.abspath(current),
                                  "nudge": None, "verdict": ""}
@@ -312,18 +315,28 @@ def run_coil(recipe_path: str, *, mode: str, target: float,
             entry["verdict"] = f"build failed (exit {rc})"
             account["coils"].append(entry)
             account["outcome"] = "build failed"
+            _write_account(coil_dir, account)
             break
+        # FRESH NUMBERS OR NONE. The run dir is shared across turns, so an
+        # eval that crashes BEFORE saving leaves last turn's report on disk
+        # - and exit 2 covers both that crash and a saved dead-expert
+        # verdict. Deleting the report first makes the two distinguishable:
+        # no report after a crashed eval, a fresh one after a real verdict.
+        if os.path.isfile(report_path):
+            os.remove(report_path)
         rc = evaluate(current)
         if rc not in (0, 2, 3):
             entry["verdict"] = f"eval crashed (exit {rc})"
             account["coils"].append(entry)
             account["outcome"] = "eval crashed"
+            _write_account(coil_dir, account)
             break
         report = _load_report(output_root)
         if report is None:
             entry["verdict"] = "eval produced no report"
             account["coils"].append(entry)
             account["outcome"] = "eval produced no report"
+            _write_account(coil_dir, account)
             break
 
         facts = judge(report)
@@ -339,6 +352,7 @@ def run_coil(recipe_path: str, *, mode: str, target: float,
         if action == "stop":
             account["coils"].append(entry)
             account["outcome"] = why
+            _write_account(coil_dir, account)
             break
 
         nudged, nudge_why = next_nudge(source_dict, mode, target,
@@ -346,6 +360,7 @@ def run_coil(recipe_path: str, *, mode: str, target: float,
         if nudged is None:
             account["coils"].append(entry)
             account["outcome"] = f"ladder exhausted ({nudge_why})"
+            _write_account(coil_dir, account)
             print(f"   {nudge_why} - the coil stops here")
             break
 
@@ -358,6 +373,9 @@ def run_coil(recipe_path: str, *, mode: str, target: float,
             fh.write(_stamp_nudged(nudged, config, header))
         source_dict = nudged
         account["coils"].append(entry)
+        # WRITTEN AFTER EVERY TURN, not only at the end: a Ctrl-C or a
+        # power blip on coil 4 of an overnight run must not erase coils 1-3.
+        _write_account(coil_dir, account)
 
     else:
         account["outcome"] = f"coil budget spent ({max_coils} coils)"

@@ -116,6 +116,8 @@ reasoning_expert:
 
 abliterate:                   # tier 5: the decensor pass, adapter export
   enabled: true               #   exercises the "adapter is loadable" fix
+  engine: heretic             #   the frozen vendored core - see
+                              #   recipe.gauntlet-code for the other engines
   n_trials: 200                #   the full study: 200 Optuna trials
   seed: 42
   trial_index: 0              #   deterministic: first Pareto-front trial
@@ -190,6 +192,8 @@ router:
   gate_calib_fraction: 0.1    # fit the gate's temperature on held-out rows;
                               #   W/T baked into the gate, ECE into
                               #   router_calibration.json and the eval report
+  grad_ckpt: false            # 128 GB Spark: the activations fit, and the
+                              #   recompute is a speed tax this box need not pay
 
 moe:
   experts_per_tok: 2

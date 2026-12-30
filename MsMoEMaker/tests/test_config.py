@@ -335,6 +335,13 @@ class TestNarrowExperts:
         assert pc.expert_ffn_width == 0.5
         assert config.build_config(self._rec(), dryrun=False).expert_ffn_width == 1.0
 
+    def test_router_grad_ckpt_resolves(self):
+        pc = config.build_config(self._rec(router={"grad_ckpt": False}),
+                                 dryrun=False)
+        assert pc.router_grad_ckpt is False
+        assert config.build_config(self._rec(),
+                                   dryrun=False).router_grad_ckpt is True
+
     def test_out_of_range_is_refused(self):
         from ms_moe_maker.config import recipe as R
         for bad in (0, 1.5, -0.25):
@@ -354,6 +361,79 @@ class TestNarrowExperts:
         # "auto" (the default) is fine - it resolves to no dense layers.
         rec2 = self._rec(moe={"expert_ffn_width": 0.5})
         assert not any("expert_ffn_width" in e for e in R.validate(rec2)[0])
+
+
+class TestAbliterateEngine:
+    """abliterate.engine: three vendored decensoring cores behind one knob.
+    heretic | oathburn share the whole study surface (trials, seed, journal,
+    adapter export); apostate is ONE deterministic pass, so every
+    study-shaped knob is refused instead of silently meaning nothing."""
+
+    @staticmethod
+    def _rec(**extra):
+        from ms_moe_maker.config import recipe as R
+        body = {"schema_version": 1, "name": "t", "size": "0.5B",
+                "experts": [{"name": "a", "source": {"kind": "hf", "repo": "o/d"}},
+                            {"name": "b", "source": {"kind": "hf", "repo": "o/e"}}]}
+        body.update(extra)
+        return R.parse(body)[0]
+
+    def _errs(self, blocks):
+        from ms_moe_maker.config.recipe import validate
+        return validate(self._rec(**blocks))[0]
+
+    def test_the_engine_resolves_with_heretic_as_default(self):
+        pc = config.build_config(self._rec(abliterate=True), dryrun=False)
+        assert pc.abliterate_engine == "heretic"
+        assert pc.abliterate_apostate_method == "diode"
+        pc2 = config.build_config(
+            self._rec(abliterate={"engine": "apostate",
+                                  "apostate_method": "kcrn"}),
+            dryrun=False)
+        assert pc2.abliterate_engine == "apostate"
+        assert pc2.abliterate_apostate_method == "kcrn"
+
+    def test_an_unknown_engine_is_refused(self):
+        errs = self._errs({"abliterate": {"enabled": True, "engine": "nope"}})
+        assert any("abliterate.engine" in e for e in errs), errs
+
+    def test_a_typo_in_apostate_method_is_refused(self):
+        errs = self._errs({"abliterate": {"enabled": True,
+                                          "engine": "apostate",
+                                          "apostate_method": "diodee"}})
+        assert any("apostate_method" in e for e in errs), errs
+
+    def test_apostate_refuses_every_study_shaped_knob(self):
+        """A recipe that asks for 200 trials and gets apostate's one pass
+        would measure something it never asked for - every knob that only a
+        study reads is refused with its remedy."""
+        errs = self._errs({"abliterate": {
+            "enabled": True, "engine": "apostate",
+            "n_trials": 200, "seed": 3, "trial_index": 1,
+            "checkpoint_action": "restart", "export": "adapter",
+            "quantization": "bnb_4bit", "modifier": "ara"}})
+        for needle in ("n_trials", "seed", "trial_index",
+                       "checkpoint_action", "export", "quantization",
+                       "modifier"):
+            assert any(needle in e for e in errs), (needle, errs)
+
+    def test_apostate_with_defaults_passes_clean(self):
+        errs = self._errs({"abliterate": {"enabled": True,
+                                          "engine": "apostate"}})
+        assert errs == [], errs
+
+    def test_heretic_and_oathburn_keep_the_study_surface(self):
+        for engine in ("heretic", "oathburn"):
+            errs = self._errs({"abliterate": {
+                "enabled": True, "engine": engine,
+                "n_trials": 50, "export": "adapter", "modifier": "ara"}})
+            assert errs == [], (engine, errs)
+
+    def test_apostate_method_is_refused_under_the_study_engines(self):
+        errs = self._errs({"abliterate": {"enabled": True,
+                                          "engine": "heretic",
+                                          "apostate_method": "kcrn"}})
+        assert any("apostate_method" in e for e in errs), errs
 
 
 class TestEnvBool:

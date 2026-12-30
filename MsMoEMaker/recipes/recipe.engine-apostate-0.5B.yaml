@@ -1,0 +1,77 @@
+# ── Ms.MoE — ENGINE TEST: the vendored Apostate core (diode) ──────────────────
+#
+# Same build as the heretic/oathburn lanes, but the decensor is Apostate's
+# diode: ONE deterministic pass - no study, no trials, no journal - that
+# repurposes one MLP neuron per layer to gate refusal subtraction. This is
+# the engine with an honest KL/delivery report: diode_report.json lands in
+# {out}/abliterated_base beside the checkpoint.
+#
+# THE STUDY KNOBS ARE REFUSED HERE ON PURPOSE. n_trials / seed / trial_index /
+# checkpoint_action / quantization / export: adapter / modifier all belong to
+# the Optuna engines, and validate refuses them under engine: apostate rather
+# than silently meaning nothing. The only extra knob is apostate_method:
+#   diode - the default above; flip to kcrn for the closed-form
+#           key-conditional nulling run (then the report is kcrn_report.json,
+#           and the MoE compatibility shim is applied automatically).
+#
+# NEEDS A GPU - Apostate refuses CPU. It also writes full checkpoints only
+# (no adapter export), so `export: merge` is the only legal shape here.
+#
+# WHAT TO WATCH:
+#   - the stage prints "Abliterating base ... (apostate core, subprocess)"
+#   - ONE pass, then the checkpoint lands atomically at {out}/abliterated_base
+#   - no abliterate_checkpoints/ journal - nothing to resume, nothing to lose
+
+schema_version: 1
+name: engine-apostate-0.5B
+
+size: 0.5B
+base: 'Qwen/Qwen2.5-0.5B-Instruct'
+
+experts:
+  - name: python
+    source: { kind: stack, language: Python }
+  - name: csharp
+    source: { kind: stack, language: C# }
+  - name: markdown
+    source: { kind: stack, language: Markdown }
+
+corpus:
+  min_samples: 300
+  max_samples: 12000
+  router_mix_total: 4000
+  max_shards: 80
+  per_repo_cap: 20
+
+budget:
+  target_steps: 150
+  max_seq_length: 1024
+  per_device_batch: 4
+  grad_accum: 2
+  collect_headroom: 1.5
+
+abliterate:                    # THE THING UNDER TEST
+  enabled: true
+  engine: apostate             #   single-shot deterministic, no study
+  apostate_method: diode       #   diode | kcrn - flip for the second method
+
+moe:
+  experts_per_tok: 2
+  norm_topk_prob: true
+  router_init: random
+
+router:
+  batch: 8
+  accum: 1
+  aux_loss_coef: 0.02
+
+runtime:
+  hardware_tier: spark
+
+gates:
+  main_evals: auto
+
+eval:
+  mode: all
+  num_samples: 16
+  dead_threshold: 1.2

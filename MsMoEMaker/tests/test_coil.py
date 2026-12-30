@@ -285,3 +285,56 @@ def test_the_cli_takes_loop_adapters(tmp_path, capsys):
     assert main(["coil", str(recipe), "--target-enrichment", "1.3",
                  "--loop-adapters", "gdm/x,h/y", "--dryrun"]) == 0
     assert "loop.adapter gdm/x" in capsys.readouterr().out
+
+
+# ── the review findings ──────────────────────────────────────────────────────
+
+def test_a_crashed_eval_is_not_judged_on_last_turns_numbers(
+        tmp_path, monkeypatch):
+    """Exit 2 covers both a saved dead-expert verdict and a crash BEFORE
+    the save. The report is deleted before each eval, so a crashed eval
+    leaves nothing to judge - the coil stops instead of walking the width
+    down blind on stale numbers."""
+    monkeypatch.chdir(tmp_path)
+    recipe = _recipe(tmp_path)
+    run_dir = tmp_path / "msmoe_run_0.5B"
+    run_dir.mkdir(parents=True)
+    (run_dir / "eval_report.json").write_text(
+        json.dumps(_report(2.0)), encoding="utf-8")
+    calls = {"n": 0}
+
+    def build(p):
+        return 0
+
+    def evaluate(p):
+        calls["n"] += 1
+        return 2          # crashed BEFORE saving anything
+
+    account = run_coil(str(recipe), mode="size", target=0.25, floor=1.2,
+                       run_build=build, run_eval=evaluate)
+    assert calls["n"] == 1
+    assert account["outcome"] == "eval produced no report", (
+        "a crashed eval must not read as the stale floor-holds verdict")
+    assert not (run_dir / "eval_report.json").exists(), (
+        "the stale report was not cleared before the eval")
+
+
+def test_the_account_survives_a_failed_coil(tmp_path, monkeypatch):
+    """coil.json is written after EVERY turn, not only at the end: a build
+    failure on coil 1 must leave the account on disk for the morning."""
+    monkeypatch.chdir(tmp_path)
+    recipe = _recipe(tmp_path)
+
+    def build(p):
+        return 1
+
+    def evaluate(p):
+        return 0
+
+    run_coil(str(recipe), mode="quality", target=1.3,
+             run_build=build, run_eval=evaluate)
+    acc = json.loads((tmp_path / "coils" / "coil.json")
+                     .read_text(encoding="utf-8"))
+    assert acc["outcome"] == "build failed"
+    assert len(acc["coils"]) == 1
+    assert acc["coils"][0]["verdict"] == "build failed (exit 1)"

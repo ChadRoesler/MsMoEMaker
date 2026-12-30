@@ -177,6 +177,20 @@ KNOBS: Dict[str, Knob] = {
         "upstream Heretic 2.x's default. This pipeline keeps ablation as the "
         "default because every measured number is ablation-shaped.",
         recipe="abliterate.modifier"),
+    "abliterate_engine": Knob(
+        "Which vendored decensoring core the abliterate stage runs: heretic "
+        "(the frozen vendored copy every measured gauntlet number was made "
+        "with), oathburn (its maintained fork - same knobs, same study), or "
+        "apostate (single-shot deterministic diode/KCRN - no study, no "
+        "adapter export). Knobs that only one engine reads are refused "
+        "rather than silently ignored.",
+        readme="abliterate.engine"),
+    "abliterate_apostate_method": Knob(
+        "Which apostate method runs when engine: apostate - diode (the "
+        "default, conditional gated refusal subtraction, one repurposed MLP "
+        "neuron per layer) or kcrn (closed-form key-conditional nulling). "
+        "Refused under the other engines, which have no such knob.",
+        readme="abliterate.apostate_method"),
 
     # ── reasoning ─────────────────────────────────────────────────────────
     "reasoning": Knob(
@@ -457,6 +471,13 @@ KNOBS: Dict[str, Knob] = {
         "before/after ECE land in router_calibration.json and the eval "
         "report.",
         readme="router.gate_calib_fraction"),
+    "router_grad_ckpt": Knob(
+        "Whether the router training recomputes activations in backward "
+        "instead of storing them - a memory-for-speed trade paid on every "
+        "step, because the frozen MoE's forward is recomputed. False is "
+        "faster wherever the activations fit (measured: 37 GB resident on "
+        "a 128 GB Spark, chip at 96%). True is the small-box default.",
+        readme="router.grad_ckpt"),
     "router_batch": Knob(
         "Rows the gate sees at once. Must be more than 1: the load-balancing "
         "loss needs several domains in one batch to mean anything, and at 1 "

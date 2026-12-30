@@ -13,6 +13,7 @@ from .deltas import _cmd_deltas
 from .eval import _cmd_eval, _print_eval_report
 from .export import _cmd_export
 from .init import _cmd_init, _defaults_template_body
+from .llama_cpp import _cmd_llama_cpp
 from .loop_venv import _cmd_loop_venv
 from .smoke import _cmd_smoke
 from .validate import _cmd_validate
@@ -26,6 +27,7 @@ __all__ = [
     "_cmd_eval",
     "_cmd_export",
     "_cmd_init",
+    "_cmd_llama_cpp",
     "_cmd_loop_venv",
     "_cmd_smoke",
     "_cmd_validate",

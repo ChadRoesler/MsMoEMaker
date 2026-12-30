@@ -36,16 +36,20 @@ def looped_base_dir(config) -> str:
 
 
 def loop_apply_is_done(config) -> bool:
-    """The unrolled base is present AND the unroll info still matches the
-    adapter the recipe asks for. A half-written or stale export must not
-    skip - the same rule the stitch provenance keeps."""
+    """The unrolled base is present AND our own sidecar still names the
+    adapter the recipe asks for. loopwise's loopwise_unroll.json records
+    the SOURCE BASE id, not the adapter - two adapters trained on the same
+    base would skip into each other, so the apply entry writes
+    loop_apply.json beside the weights and THAT is what gets compared. A
+    half-written or stale export must not skip - the same rule the stitch
+    provenance keeps."""
     d = looped_base_dir(config)
     if not os.path.isfile(os.path.join(d, "config.json")):
         return False
     from ..run.stages import weights_present
     if not weights_present(d):
         return False
-    info_path = os.path.join(d, "loopwise_unroll.json")
+    info_path = os.path.join(d, "loop_apply.json")
     if not os.path.isfile(info_path):
         return False
     try:
@@ -53,7 +57,7 @@ def loop_apply_is_done(config) -> bool:
             info = json.load(fh)
     except (OSError, ValueError):
         return False
-    return info.get("source") == getattr(config, "loop_adapter", "")
+    return info.get("adapter") == getattr(config, "loop_adapter", "")
 
 
 def run_loop_apply(config) -> str:
@@ -70,7 +74,12 @@ def run_loop_apply(config) -> str:
     import subprocess
 
     out = looped_base_dir(config)
-    cmd = [py, "-m", "ms_moe_maker.loop.apply",
+    # `-c` rather than `-m`: the package __init__ imports this module, so
+    # `-m` re-executes it as __main__ and runpy warns about the double
+    # import. `-c` calls the entry directly - no warning, same program.
+    cmd = [py, "-c",
+           "from ms_moe_maker.loop.apply import _main; "
+           "import sys; sys.exit(_main())",
            "--adapter", config.loop_adapter, "--out", out]
     print(f"   loop apply: {config.loop_adapter} -> {out} "
           f"(out of process) ...")
@@ -121,6 +130,16 @@ def _main(argv=None) -> int:
         print(f"[loop.apply]   {note}")
     print(f"[loop.apply] tool: loopwise {_installed_version('loopwise')}, "
           f"ms-moe-maker {_installed_version('ms-moe-maker')}")
+    # OUR SIDECAR: loopwise's own unroll info records the SOURCE BASE id,
+    # not the adapter - so the presence check (loop_apply_is_done) reads
+    # THIS, where the adapter id is the one fact that must match.
+    with open(os.path.join(args.out, "loop_apply.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"adapter": args.adapter,
+                   "source_base": info["source"],
+                   "loopwise_version": _installed_version("loopwise")},
+                  fh, indent=2)
+        fh.write("\n")
     del looped
     torch.cuda.empty_cache()
     return 0

@@ -218,6 +218,56 @@ def test_resolve_python_prefers_the_recipe_over_the_managed_venv(tmp_path):
     assert vmod.resolve_python(cfg_none) == ""
 
 
+def test_the_recorded_location_wins_over_the_default(tmp_path, monkeypatch):
+    """--venv-dir is remembered: a person who keeps environments in one
+    organised place sets it once and builds find the venv there - without a
+    recipe edit. The recipe's loop.python still beats both."""
+    from ms_moe_maker.loop import venv as vmod
+    here = tmp_path / "kept"
+    py = vmod.python_exe(str(here))
+    os.makedirs(os.path.dirname(py), exist_ok=True)
+    with open(py, "w", encoding="utf-8") as fh:
+        fh.write("")
+    rec_file = tmp_path / "loop-venv-dir"
+    monkeypatch.setattr(vmod, "location_file", lambda: str(rec_file))
+    vmod.record_dir(str(here))
+    assert vmod.recorded_dir() == str(here)
+    cfg_obj = types.SimpleNamespace(loop_python="")
+    assert vmod.resolve_python(cfg_obj) == py
+    # A stale record (python gone) degrades to the fallback, not a refusal.
+    os.remove(py)
+    assert vmod.resolve_python(cfg_obj) == ""
+    # The recipe still beats the record.
+    explicit = tmp_path / "explicit-python"
+    explicit.write_text("", encoding="utf-8")
+    assert vmod.resolve_python(
+        types.SimpleNamespace(loop_python=str(explicit))) == str(explicit)
+
+
+def test_the_verb_make_records_the_custom_location(tmp_path, monkeypatch,
+                                                   capsys):
+    from ms_moe_maker.loop import venv as vmod
+    made = []
+    recorded = []
+
+    def fake_make(venv_dir=None):
+        made.append(venv_dir)
+        return {"dir": venv_dir,
+                "versions": {"loopwise": "1.0", "ms-moe-maker": "2.0",
+                             "accelerate": "3.0"}}
+
+    monkeypatch.setattr(vmod, "make", fake_make)
+    monkeypatch.setattr(vmod, "record_dir",
+                        lambda p: recorded.append(p))
+    here = str(tmp_path / "kept")
+    assert main(["loop-venv", "--make", "--venv-dir", here]) == 0
+    assert made == [here]
+    assert recorded == [here], (
+        "--make --venv-dir must REMEMBER the location, or builds cannot "
+        "find it")
+    assert "location remembered" in capsys.readouterr().out
+
+
 def test_status_reads_versions_through_the_venv_python(tmp_path):
     from ms_moe_maker.loop import venv as vmod
     # Build the path the SAME way the module does - on Windows that is
@@ -227,12 +277,16 @@ def test_status_reads_versions_through_the_venv_python(tmp_path):
     os.makedirs(os.path.dirname(py), exist_ok=True)
     with open(py, "w", encoding="utf-8") as fh:
         fh.write("")
-    run = FakeRun({"loopwise": "0.1.2", "ms-moe-maker": "9.9.9"})
+    run = FakeRun({"loopwise": "0.1.2", "ms-moe-maker": "9.9.9",
+                   "accelerate": "1.0.0"})
     info = vmod.status(str(tmp_path), run=run)
     assert info["exists"] is True
     assert info["versions"] == {"loopwise": "0.1.2",
-                                "ms-moe-maker": "9.9.9"}
-    assert len(run.calls) == 2
+                                "ms-moe-maker": "9.9.9",
+                                "accelerate": "1.0.0"}
+    assert len(run.calls) == 3, (
+        "the check must cover what the probe NEEDS - accelerate included, "
+        "because transformers 5.x refuses device_map without it")
 
 
 def test_make_runs_the_three_commands(tmp_path):
@@ -248,7 +302,7 @@ def test_make_runs_the_three_commands(tmp_path):
     assert calls[0] == [sys.executable, "-m", "venv", str(tmp_path)]
     py = vmod.python_exe(str(tmp_path))
     assert calls[1] == [py, "-m", "pip", "install", "loopwise",
-                        "ms-moe-maker"]
+                        "ms-moe-maker", "accelerate"]
 
 
 # ── the verb ─────────────────────────────────────────────────────────────────
@@ -262,14 +316,14 @@ def test_the_verb_checks_and_names_the_fix(tmp_path, capsys, monkeypatch):
                         lambda: str(tmp_path / "no-such-venv"))
     assert main(["loop-venv"]) == 2
     out = capsys.readouterr().out
-    assert "no loop venv" in out and "loop-venv --make" in out
+    assert "the loop probe needs loopwise" in out and "loop-venv --make" in out
 
 
 def test_the_verb_make_delegates(tmp_path, monkeypatch, capsys):
     from ms_moe_maker.loop import venv as vmod
     made = []
 
-    def fake_make():
+    def fake_make(dir_=None):
         made.append(True)
         return {"dir": str(tmp_path / "v"),
                 "versions": {"loopwise": "1.0", "ms-moe-maker": "2.0"}}
@@ -328,6 +382,8 @@ def test_the_apply_runs_out_of_process_and_refuses_approximation():
     assert "save_unrolled" in entry
     assert 'injection_policy="error"' in entry, (
         "the unroll must refuse a dropped injection, not write a lookalike")
+    assert "loop_apply.json" in entry, (
+        "the sidecar that names the ADAPTER is the presence check's fact")
 
 
 def test_the_apply_presence_rule_demands_the_matching_adapter(tmp_path):
@@ -342,14 +398,39 @@ def test_the_apply_presence_rule_demands_the_matching_adapter(tmp_path):
     (d / "config.json").write_text("{}", encoding="utf-8")
     (d / "model.safetensors").write_bytes(b"w")
     assert apply_mod.loop_apply_is_done(cfg_obj) is False, (
-        "no unroll info - a half-written export must not skip")
-    (d / "loopwise_unroll.json").write_text(
-        _json.dumps({"source": "other/adapter"}), encoding="utf-8")
+        "no sidecar - a half-written export must not skip")
+    (d / "loop_apply.json").write_text(
+        _json.dumps({"adapter": "other/adapter"}), encoding="utf-8")
     assert apply_mod.loop_apply_is_done(cfg_obj) is False, (
         "the on-disk export belongs to a DIFFERENT adapter")
-    (d / "loopwise_unroll.json").write_text(
-        _json.dumps({"source": "gdm/x"}), encoding="utf-8")
+    # The sidecar names the ADAPTER; the source base may be identical for
+    # two adapters, which is exactly why loopwise's own unroll info (which
+    # records the base id) can never be the check.
+    (d / "loop_apply.json").write_text(
+        _json.dumps({"adapter": "gdm/x",
+                     "source_base": "Qwen/Qwen2.5-0.5B"}), encoding="utf-8")
     assert apply_mod.loop_apply_is_done(cfg_obj) is True
+
+
+def test_the_builder_discards_before_the_unroll():
+    """The kill window, closed: the discard runs BEFORE the unroll, so a
+    kill at any point leaves either no sidecar (the unroll re-runs) or a
+    clean rebuild - never apply-marked-done with old specialists on disk,
+    which is how a build stitches a mix of two bases."""
+    from ms_moe_maker.run import builder
+    src = inspect.getsource(builder.run_pipeline)
+    assert "_discard_downstream_of_the_base" in src
+    assert src.index("_discard_downstream_of_the_base(config)") < \
+        src.index("apply_mod.run_loop_apply(config)"), (
+        "the discard must precede the unroll - after it, a kill between "
+        "the sidecar write and the discard stitches a mix")
+    assert "no longer names an adapter" in src, (
+        "removing loop.adapter from the recipe must discard the artifacts "
+        "derived from the looped base, or the plain base reuses them")
+    helper = inspect.getsource(builder._discard_downstream_of_the_base)
+    for needle in ("abliterate_dir", "gguf_path_for", "loop_probe.json",
+                   "EVAL_REPORT_NAME", "_specialist_dir"):
+        assert needle in helper, f"the discard misses {needle}"
 
 
 def test_the_builder_repoints_the_base_after_apply():

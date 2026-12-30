@@ -337,13 +337,18 @@ def _check_exporter(pf: Preflight, config) -> None:
                f"{config.llama_cpp_dir}",
                "the GGUF will convert and the smoke test will be skipped - "
                "so it ships UNPROVEN outside Python, which is where this "
-               "project's nastiest bugs live. Build it: cmake --build build "
+               "project's nastiest bugs live. Build it: "
+               "ms-moe-maker llama-cpp --make (clones and builds at "
+               "~/.msmoe/llama.cpp, or --dir where you keep things; --repo "
+               "shan18/llama.cpp --branch nemotron-academia for the NVIDIA "
+               "fork's Dory2/loop work), or by hand: cmake --build build "
                "--config Release -j")
         return
     pf.add("gguf exporter", WARN,
            f"convert_hf_to_gguf.py not found under {config.llama_cpp_dir}",
            "the build will finish and the export stage will be skipped — you "
-           "still get the HF checkpoint. For a GGUF: git clone --depth 1 "
+           "still get the HF checkpoint. For a GGUF: "
+           "ms-moe-maker llama-cpp --make, or git clone --depth 1 "
            "https://github.com/ggml-org/llama.cpp and set MSMOE_LLAMA_CPP")
 
 

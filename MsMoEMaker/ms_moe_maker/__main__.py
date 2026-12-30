@@ -321,8 +321,9 @@ DESCRIBE = {
 # and _defaults_template_body are re-exported because tests (and any external
 # caller) historically imported them from __main__.
 from .cli import (_cmd_build, _cmd_bundle, _cmd_coil, _cmd_corpus, _cmd_deltas,
-                  _cmd_eval, _cmd_export, _cmd_init, _cmd_loop_venv, _cmd_smoke,
-                  _cmd_validate, _print_eval_report, _defaults_template_body)
+                  _cmd_eval, _cmd_export, _cmd_init, _cmd_llama_cpp,
+                  _cmd_loop_venv, _cmd_smoke, _cmd_validate,
+                  _print_eval_report, _defaults_template_body)
 
 
 # The dispatch table, at module scope so it is one definition rather than a
@@ -341,6 +342,7 @@ COMMAND_HANDLERS = {
     "deltas": _cmd_deltas,
     "coil": _cmd_coil,
     "loop-venv": _cmd_loop_venv,
+    "llama-cpp": _cmd_llama_cpp,
 }
 
 
@@ -505,8 +507,25 @@ def main(argv=None):
                          "replaces the base, so everything downstream "
                          "retrains")
     ap.add_argument("--make", dest="make", action="store_true",
-                    help="loop-venv: create ~/.msmoe/venvs/loopwise and "
-                         "install loopwise + ms-moe-maker into it")
+                    help="loop-venv: create the loopwise venv (loopwise + "
+                         "ms-moe-maker + accelerate)")
+    ap.add_argument("--venv-dir", dest="venv_dir", default="",
+                    help="loop-venv: where the venv lives - created there "
+                         "with --make and REMEMBERED, or checked there. "
+                         "Default: ~/.msmoe/venvs/loopwise")
+    ap.add_argument("--dir", dest="dir", default="",
+                    help="llama-cpp: where the build lives - cloned there "
+                         "with --make and REMEMBERED, or checked there. "
+                         "Default: ~/.msmoe/llama.cpp")
+    ap.add_argument("--repo", dest="repo", default="",
+                    help="llama-cpp --make: the repo to clone "
+                         "(default ggml-org/llama.cpp; the NVIDIA fork's "
+                         "Dory2/loop work is shan18/llama.cpp)")
+    ap.add_argument("--branch", dest="branch", default="",
+                    help="llama-cpp --make: the branch to build "
+                         "(e.g. nemotron-academia on shan18/llama.cpp)")
+    ap.add_argument("--cpu", dest="cpu", action="store_true",
+                    help="llama-cpp --make: plain build, no -DGGML_CUDA=ON")
     ap.add_argument("--with-data", dest="with_data", action="store_true",
                     help="bundle: include the synth corpora. Off by default "
                          "because a corpus runs to gigabytes and a surprise "
@@ -529,9 +548,10 @@ def main(argv=None):
         return 0
     
     # init invents a recipe rather than reading one, so it is the other verb
-    # that does not want a path. loop-venv manages an environment instead of
-    # a build, so it wants no path either.
-    if not a.recipe and a.command not in ("describe", "init", "loop-venv"):
+    # that does not want a path. loop-venv and llama-cpp manage environments
+    # instead of builds, so they want no path either.
+    if not a.recipe and a.command not in ("describe", "init", "loop-venv",
+                                          "llama-cpp"):
         ap.error(f"'{a.command}' requires a recipe path")
     
     handler = COMMAND_HANDLERS.get(a.command)

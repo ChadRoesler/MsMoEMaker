@@ -26,7 +26,8 @@ DESCRIPTION = ("Build a mixture of experts from deliberately chosen "
 # DESCRIBE from it rather than keeping a second copy, which is how `smoke` and
 # `eval` came to exist in the CLI while this tuple still said three.
 COMMANDS = ("init", "build", "corpus", "smoke", "eval", "validate",
-            "export", "bundle", "deltas", "coil", "loop-venv", "describe")
+            "export", "bundle", "deltas", "coil", "loop-venv", "llama-cpp",
+            "describe")
 
 # What `eval` can be asked. Three different questions, deliberately separable:
 #   routing - does each expert own its own ground? (the dead-expert claim)
