@@ -116,6 +116,9 @@ class TestTheSkeletonGuard:
     """
 
     def test_a_missing_skeleton_is_refused_with_its_path(self, tmp_path):
+        """The refusal must fire WITHOUT torch - it is a structural check,
+        and a box (or test env) without torch deserves the named path, not a
+        ModuleNotFoundError on the way to it."""
         import types
 
         import pytest
@@ -145,3 +148,7 @@ class TestTheSkeletonGuard:
             "the stitch re-ran, the skeleton is fresh, and refusing lies "
             "about the reason")
         assert "skeleton_config" in src
+        assert src.index("skeleton_config =") < src.index("\n    import torch"), (
+            "the skeleton check is a STRUCTURAL check and must sit above the "
+            "torch import - below it, a torch-free test env can never reach "
+            "the named-path refusal (the CI failure this pin exists for)")

@@ -155,6 +155,25 @@ def train_router(config, safe_names: List[str],
             f"got directories: {wrong}. That is almost always specialist_dirs "
             f"(the model checkpoints) passed where the corpus paths belong.")
 
+    # THE SKELETON CHECK, EXISTENCE ONLY - and `force` must NOT trigger it.
+    # Under --force the stitch stage re-ran one line up in the builder, so
+    # the skeleton is FRESH on disk and the router's whole job is to retrain
+    # on it; the old guard's `config.force or` clause refused exactly that,
+    # reporting "No MoE skeleton found" for a skeleton that had just been
+    # verified - a lie that sent the reader looking in the wrong place. The
+    # message names the exact path, so a real miss is one glance to diagnose.
+    #
+    # And it sits with the OTHER structural checks, ABOVE `import torch`:
+    # a missing skeleton is a caller-state mistake, and it must cost nothing
+    # to detect - a box without torch (or a test env without it) deserves
+    # the named path, not a ModuleNotFoundError on the way to it.
+    skeleton_config = os.path.join(
+        config.output_root, st.ARTIFACTS[st.STITCH], "config.json")
+    if not os.path.exists(skeleton_config):
+        raise RuntimeError(
+            f"No MoE skeleton found at {skeleton_config}. "
+            "Run the stitch stage first.")
+
     # SEED THE MIX before anything draws. Placed here - after the free
     # argument checks, before the expensive imports - because it is the first
     # thing the mix arithmetic below touches, and it must never be the global
@@ -169,20 +188,6 @@ def train_router(config, safe_names: List[str],
         return out_dir
 
     print("\n⚡ Training router only...")
-
-    # THE SKELETON CHECK, EXISTENCE ONLY - and `force` must NOT trigger it.
-    # Under --force the stitch stage re-ran one line up in the builder, so
-    # the skeleton is FRESH on disk and the router's whole job is to retrain
-    # on it; the old guard's `config.force or` clause refused exactly that,
-    # reporting "No MoE skeleton found" for a skeleton that had just been
-    # verified - a lie that sent the reader looking in the wrong place. The
-    # message names the exact path, so a real miss is one glance to diagnose.
-    skeleton_config = os.path.join(
-        config.output_root, st.ARTIFACTS[st.STITCH], "config.json")
-    if not os.path.exists(skeleton_config):
-        raise RuntimeError(
-            f"No MoE skeleton found at {skeleton_config}. "
-            "Run the stitch stage first.")
 
     # Load options
     load_kwargs = {"dtype": torch.bfloat16, "device_map": {"": 0},
