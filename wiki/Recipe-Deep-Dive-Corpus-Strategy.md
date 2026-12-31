@@ -1,6 +1,6 @@
 # Recipe Deep Dive: Corpus Strategy
 
-Validated against commit/tag: main (unreleased)
+Validated against commit/tag: v2.8.0
 
 Canonical references:
 

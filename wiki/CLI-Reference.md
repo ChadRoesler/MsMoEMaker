@@ -1,6 +1,6 @@
 # CLI Reference
 
-Validated against commit/tag: main (unreleased)
+Validated against commit/tag: v2.8.0
 
 The command surface. Prose goes to stderr; `--json` puts JSON Lines events on
 stdout for machine consumers. Commands: `init`, `describe`, `validate`, `build`,
