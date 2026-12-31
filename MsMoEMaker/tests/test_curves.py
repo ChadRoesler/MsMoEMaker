@@ -40,7 +40,7 @@ def test_read_of_a_missing_file_is_the_empty_answer(tmp_path):
 def test_render_is_deterministic_and_pinned():
     """The overlaid dual-axis line chart, pinned byte-for-byte. Hand-shaped
     series at width 6, height 4 - the glyph algorithm's corners, crossings,
-    and both axes all appear."""
+    kisses, and both axes all appear."""
     entries = [
         {"step": 0, "loss": 3.0, "lr": 1e-4},
         {"step": 10, "loss": 2.5, "lr": 2e-4},
@@ -56,9 +56,9 @@ def test_render_is_deterministic_and_pinned():
         "┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n"
         "┃                                                   ┃\n"
         "┃  3.0000 ┤┐╭╮ ╭─                         ├ 0.00030 ┃\n"
-        "┃  2.1667 ┤├─╪┐┃                          ├ 0.00023 ┃\n"
-        "┃  1.3333 ┤│ └╪┫                          ├ 0.00017 ┃\n"
-        "┃  0.5000 ┤│  ╰┴─                         ├ 0.00010 ┃\n"
+        "┃  2.1667 ┤┝┵⫓╮│                          ├ 0.00023 ┃\n"
+        "┃  1.3333 ┤│ └╪┧                          ├ 0.00017 ┃\n"
+        "┃  0.5000 ┤╯  ╰┸─                         ├ 0.00010 ┃\n"
         "┃   Loss  └──────┘   LR                             ┃\n"
         "┃          0   50                                   ┃\n"
         "┃                                                   ┃\n"
@@ -87,22 +87,22 @@ def test_steep_climbs_draw_connected_not_orphaned():
 
 def test_shared_runs_straight_crossings_and_corner_kisses():
     """Verify the directional corner kisses (⫓ and ⫔), straight crossings (╫),
-    and shared heavy paths (━ ┓ ┞):
+    and shared heavy paths (┓ ┞):
       - ⫓ when one curve turns N->E (└/╰) and the other W->S (┐/╮)
       - ⫔ when one curve turns W->N (┘/╯) and the other E->S (┌/╭)
     """
-    # Case 1: shared run (━┓), split junction (┞), straight cross (╫), and ⫓ kiss (┐ over ╰)
+    # Case 1: shared corner (┓), split junction (┞), straight cross (╫), and ⫓ kiss (┐ over ╰)
     loss_1 = [3.0, 1.0, 3.0, 2.0, 2.0]
     lr_1 = [3.0, 2.0, 2.0, 1.0, 1.0]
     plain_1 = c._chart(loss_1, lr_1, 5, 3, color=False)
     assert plain_1 == [
-        "━┓┌┐ ",
-        " ┞╫⫓─",
-        " └┘╰─",
+        "┓┌┐  ",
+        "┞╫⫓──",
+        "└┘╰──",
     ]
 
     colored_1 = "\n".join(c._chart(loss_1, lr_1, 5, 3, color=True))
-    assert "\033[38;5;220m━\033[0m" in colored_1, "shared edge must be gold"
+    assert "\033[38;5;220m┓\033[0m" in colored_1, "shared corner must be gold"
     assert "\033[38;5;220m┞\033[0m" in colored_1, "shared-to-split junction must be gold"
     assert "\033[38;5;201m╫\033[0m" in colored_1, "straight crossing must be magenta"
     assert "\033[38;5;46m⫓\033[0m" in colored_1, "N->E / W->S corner kiss must be green"
@@ -184,10 +184,11 @@ def test_color_wraps_loss_red_lr_cyan_crossings_styled():
         {"step": 50, "loss": 0.5, "lr": 3e-4},
     ]
     out = c.render_curve(entries, "python", width=6, height=4, color=True)
-    assert "\033[38;5;197m│\033[0m" in out, "a loss glyph must be mockup-red"
+    assert "\033[38;5;197m┐\033[0m" in out, "a loss glyph must be mockup-red"
     assert "\033[38;5;45m╭\033[0m" in out, "an lr glyph must be mockup-cyan"
     assert "\033[38;5;201m╪\033[0m" in out, "the perpendicular crossing must be magenta"
-    assert "\033[38;5;220m┃\033[0m" in out, "the shared run must be gold"
+    assert "\033[38;5;46m⫓\033[0m" in out, "the directional corner kiss must be green"
+    assert "\033[38;5;220m┝\033[0m" in out, "the shared run must be gold"
     assert "\033[38;5;197mLoss\033[0m" in out, "the title names the red series"
     assert "\033[38;5;45mLearning Rate (LR)\033[0m" in out, (
         "the title names the cyan series")
