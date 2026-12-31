@@ -108,14 +108,16 @@ def test_shared_runs_straight_crossings_and_corner_kisses():
     assert "\033[38;5;46m⫓\033[0m" in colored_1, "N->E / W->S corner kiss must be green"
 
     # Case 2: reverse corner kiss ⫔ (┘ over ╭: W->N meets E->S without sharing an edge)
-    loss_2 = [2.0, 3.0, 3.0]
-    lr_2 = [1.0, 2.0, 2.0]
-    plain_2 = c._chart(loss_2, lr_2, 3, 3, color=False)
+    loss_2 = [2.0, 2.0, 3.0, 1.0]
+    lr_2 = [1.0, 1.0, 2.0, 3.0]
+    plain_2 = c._chart(loss_2, lr_2, 4, 3, color=False)
     assert plain_2 == [
-        " ┌─",
-        "─⫔─",
-        "─╯ ",
+        " ┌┐╭",
+        "─⫔│╯",
+        "─╯└─",
     ]
+    assert "\033[38;5;46m⫔\033[0m" in "\n".join(c._chart(loss_2, lr_2, 4, 3, color=True))
+
 
 
 def test_no_stubs_ever_appear():
