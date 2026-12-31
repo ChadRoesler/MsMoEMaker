@@ -102,13 +102,17 @@ def status(venv_dir: Optional[str] = None,
 
 def make(venv_dir: Optional[str] = None,
          run: Optional[Callable[[list], Any]] = None) -> Dict[str, Any]:
-    """Create the venv and install loopwise + ms-moe-maker + accelerate.
+    """Create the venv and install loopwise + ms-moe-maker + accelerate
+    + datasets.
 
     Returns the same shape as status(), so one call site renders both. The
     ms-moe-maker install is what lets the probe run as
     `<loop-python> -m ms_moe_maker.loop.probe` - the package is pyyaml-only,
     so it rides along free. accelerate is not optional-within-this-venv:
-    transformers 5.x needs it for device_map, which the probe uses.
+    transformers 5.x needs it for device_map, which the probe uses. datasets
+    is loop-train's only extra need (uptrain.py streams training data
+    through it); the probe and apply never touch it, so an OLD venv stays
+    valid for them and only loop-train asks for the one pip line.
     """
     venv_dir = venv_dir or default_venv_dir()
     if run is None:
@@ -123,5 +127,6 @@ def make(venv_dir: Optional[str] = None,
 
     run([sys.executable, "-m", "venv", venv_dir])
     py = python_exe(venv_dir)
-    run([py, "-m", "pip", "install", "loopwise", "ms-moe-maker", "accelerate"])
+    run([py, "-m", "pip", "install", "loopwise", "ms-moe-maker", "accelerate",
+         "datasets"])
     return status(venv_dir)

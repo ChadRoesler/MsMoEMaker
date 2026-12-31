@@ -54,6 +54,19 @@ def _cmd_curves(args):
     else:
         print(f"router: no curve at {router_path}")
 
+    # THE LOOP'S CURVE, if a loop-train has run: the adapter dir carries a
+    # training_curve.jsonl translated from uptrain's own log, so the loop's
+    # convergence draws like any other training in the build.
+    from ..loop.train import ADAPTER_DIR
+    loop_path = os.path.join(config.output_root, ADAPTER_DIR,
+                             curves_mod.CURVE_NAME)
+    entries = curves_mod.read_curves(loop_path)
+    if entries:
+        print(curves_mod.render_curve(entries, "loop", color=color))
+        shown += 1
+    else:
+        print(f"loop: no curve at {loop_path}")
+
     if not shown:
         print("\nno training curves on disk yet - they are written by the "
               "next training run (this version records every logging step). "

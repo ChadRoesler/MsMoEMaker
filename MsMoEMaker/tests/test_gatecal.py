@@ -111,15 +111,31 @@ def test_the_harness_reports_calibration_and_uncertainty():
     table, the uncertainty rate and the fitted temperature."""
     from ms_moe_maker.eval import harness
     src = inspect.getsource(harness.probe_router_discrimination)
-    for needle in ("conf_by_src", "uncertain_by_src", "\"calibration\":",
-                   "uncertain_token_rate", "fitted_temperature"):
+    for needle in ("logit_sum_by_src", "uncertain_by_src", "\"calibration\":",
+                   "uncertain_token_rate", "fitted_temperature",
+                   "topk_mass"):
         assert needle in src, f"the harness is missing {needle}"
     assert "UNCERTAIN_CONFIDENCE" in src
-    assert "dict(zip(expert_names, avg[s])).get(s, 0.0)" in src, (
-        "avg is a source -> LIST-of-shares matrix; the calibration pairing "
-        "must read the own-expert share by POSITION. Reading it as a dict "
-        "(avg[s].get(s, ...)) died with 'list object has no attribute get' "
-        "on the first full eval.")
+    assert "logits.float().mean(dim=0)" in src, (
+        "the eval must accumulate the token-mean logits - the fit's own "
+        "statistic. Softmaxing per token and averaging masses disagreed "
+        "with the fit (which averages logits first), and the baked T read "
+        "as an over-confident gate at ECE 0.674.")
+
+
+def test_the_fit_statistic_is_the_mass_of_the_mean():
+    """Why the harness had to change: averaging logits THEN softmaxing (the
+    fit's statistic) is not averaging per-token masses. The two disagree by
+    construction, and a temperature fit on one cannot be read honestly by
+    the other."""
+    logits = [[2.0, 0.0, -1.0, -2.0], [0.0, 2.0, -1.0, -2.0]]
+    mean_logits = [sum(pair) / 2 for pair in zip(*logits)]
+    mass_of_mean, _ = gc.topk_mass(mean_logits, 2)
+    mean_of_masses = sum(gc.topk_mass(l, 2)[0] for l in logits) / 2
+    assert abs(mass_of_mean - mean_of_masses) > 0.01, (
+        f"mean-logits mass {mass_of_mean:.3f} vs mean mass "
+        f"{mean_of_masses:.3f} - the fit and the old eval measured "
+        f"different things")
 
 
 def test_the_knob_resolves_and_validates():

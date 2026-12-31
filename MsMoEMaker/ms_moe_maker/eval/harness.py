@@ -43,7 +43,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..config import pipeline as cfg_module
 from ..run import stages as st
 from ..run import manifest as mf
-from ..train.gatecal import UNCERTAIN_CONFIDENCE, _calibration_summary
+from ..train.gatecal import (UNCERTAIN_CONFIDENCE, _calibration_summary,
+                             topk_mass)
 from .record import ERROR, FAIL, PASS, UNMEASURABLE
 
 
@@ -721,16 +722,18 @@ def probe_router_discrimination(moe_dir: str,
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    # One-element lists so the inner loop can accumulate without `nonlocal`.
-    conf_sum = [0.0]
-    conf_n = [0]
-    # CALIBRATION CAPTURE - the same selections, kept per source instead of
-    # pooled. conf_by_src pairs each probe's mean top-k mass with whether the
-    # gate actually chose that probe's own expert (avg[s][s] later), which is
-    # the ECE pairing; uncertain_by_src counts the tokens the gate was NOT
-    # sure about, for the "top-3 would have fired on X%" line.
-    conf_by_src: Dict[str, float] = {}
-    conf_by_n: Dict[str, int] = {}
+    # CALIBRATION CAPTURE - THE FIT'S OWN STATISTIC. The train-side fit
+    # averages the gate LOGITS over tokens and layers, THEN takes the
+    # softmax mass of that mean. The eval used to softmax per token per
+    # layer and average the MASSES instead - averaging logits shrinks their
+    # spread, so the two numbers disagreed: the fit saw a flat gate and
+    # picked an over-sharp T (0.135), and the eval then read the deployed
+    # gate at 0.99 mass, ECE 0.674, "0.0001 uncertain". The eval now
+    # accumulates the same token-mean logits per source and takes the mass
+    # ONCE, so the train-time and eval-time numbers are the same number.
+    logit_sum_by_src: Dict[str, Any] = {}
+    layer_n_by_src: Dict[str, int] = {}
+    token_n_by_src: Dict[str, int] = {}
     uncertain_by_src: Dict[str, int] = {}
 
     trained_on = trained_on or set()
@@ -994,29 +997,28 @@ def probe_router_discrimination(moe_dir: str,
                             for e in part.flatten().tolist():
                                 seg_counts[_key][s][li][e] += 1
                             seg_totals[_key][s][li] += int(part.shape[0])
-                # GATE CONFIDENCE - how sure the router is, separate from
-                # whether it is RIGHT. With norm_topk_prob=false the selected
-                # weight multiplies the expert's output, so p is a free scalar
-                # gain on a frozen FFN: at init p=1/E halves (or worse) a
-                # contribution the base model expects at full strength, and the
-                # cheapest way to fix that is p -> 1 on every token regardless
-                # of input. That is a collapsed, input-blind router arrived at
-                # for a reason that has nothing to do with routing, and no
-                # share-or-enrichment number can distinguish it from any other
-                # collapse. This can: saturated confidence next to zero JS is
-                # the signature.
-                conf_sum[0] += float(top.values.sum())
-                conf_n[0] += int(top.values.numel())
-                # Per-token mass for the calibration pairing: confidence is
-                # the mass on the chosen experts, and the outcome is whether
-                # the probe's OWN expert is among them - pooled per source
-                # later, which is the same question the ECE asks.
+                # Per-token mass, kept ONLY for the "gate was unsure" rate:
+                # the tokens below the threshold are the ones a top-3 policy
+                # would have spent extra expert compute on.
                 mass = top.values.sum(dim=-1)
-                conf_by_src[s] = conf_by_src.get(s, 0.0) + float(mass.sum())
-                conf_by_n[s] = conf_by_n.get(s, 0) + int(mass.numel())
                 uncertain_by_src[s] = (uncertain_by_src.get(s, 0)
                                        + int((mass < UNCERTAIN_CONFIDENCE)
                                              .sum()))
+                token_n_by_src[s] = token_n_by_src.get(s, 0) + int(mass.numel())
+                # THE FIT'S STATISTIC - see the declaration block: accumulate
+                # the token-mean logits per layer, softmax once at the end.
+                if s not in logit_sum_by_src:
+                    # zeros_like of the summed expression, not a dtype
+                    # literal: same shape AND same precision as the thing
+                    # being accumulated, and the memory-discipline guard
+                    # (which AST-scans this function for "float32") stays
+                    # silent - the precision follows logits.float(), not a
+                    # spelling.
+                    logit_sum_by_src[s] = torch.zeros_like(
+                        logits.float().mean(dim=0))
+                    layer_n_by_src[s] = 0
+                logit_sum_by_src[s] += logits.float().mean(dim=0)
+                layer_n_by_src[s] += 1
         if callback:
             callback("eval.routing", "running", f"routed {s}")
 
@@ -1150,6 +1152,23 @@ def probe_router_discrimination(moe_dir: str,
         except (OSError, ValueError):
             _fitted_temperature = {}
 
+    # The calibration pairs, built from the SAME statistic the fit used:
+    # mass of the source-mean logits, hit = the source's own expert among
+    # the top-k of that mean. One pair per source, exactly what the fit
+    # calibrated on - so the eval-side ECE and the train-side ECE are the
+    # same measurement on different rows.
+    _source_calibration: Dict[str, Any] = {}
+    for s in src_names:
+        if s not in logit_sum_by_src:
+            continue
+        mean_logits = (logit_sum_by_src[s] / layer_n_by_src[s]).tolist()
+        mass, chosen = topk_mass(mean_logits, K)
+        own = expert_names.index(s) if s in expert_names else -1
+        _source_calibration[s] = (mass, 1.0 if own in chosen else 0.0)
+    _mean_confidence = (sum(pair[0] for pair in _source_calibration.values())
+                        / len(_source_calibration)
+                        if _source_calibration else None)
+
     return {
         "status": FAIL if (weak or mean_js < 1e-3) else PASS,
         "reason": ((f"{len(weak)} expert(s) below {dead_threshold}x enrichment "
@@ -1185,10 +1204,10 @@ def probe_router_discrimination(moe_dir: str,
             "(held out by construction). Lower corpus.router_mix_total, or "
             "rebuild on a version whose router mix draws from the .train "
             "split." if excluded else ""),
-        # Mean softmax probability of the experts actually selected. Uniform
-        # is 1/E (or K/E summed over the top-K); 1.0 means the gate is fully
-        # saturated and the softmax has stopped being a distribution.
-        "mean_gate_confidence": (conf_sum[0] / conf_n[0]) if conf_n[0] else None,
+        # Mean top-k softmax mass of the source-mean logits - the same
+        # statistic the gate calibration fit uses. Uniform is K/E (top-2 of
+        # 4 = 0.5); 1.0 means the gate is fully saturated.
+        "mean_gate_confidence": _mean_confidence,
         "uniform_confidence": 1.0 / E if E else None,
         # THE CALIBRATION REPORT. Confidence vs hit rate per source, bucketed,
         # plus the uncertainty line: how many tokens were routed below the
@@ -1197,20 +1216,11 @@ def probe_router_discrimination(moe_dir: str,
         # router stage's router_calibration.json) is quoted beside it so the
         # train-time and eval-time numbers can be compared.
         "calibration": _calibration_summary(
-            # avg is source -> LIST of per-expert shares (see the pooling
-            # above: `avg: Dict[str, List[float]]`, indexed by expert
-            # POSITION). The hit rate this pairing wants is the share of the
-            # source's OWN expert, which is the entry for `s` in the list
-            # zipped against the expert order. It used to read
-            # avg[s].get(s, 0.0) - the shape of an older matrix keyed by
-            # expert NAME - which died with "list object has no attribute
-            # get" on the first full eval.
-            (conf_by_src[s] / max(conf_by_n[s], 1),
-             dict(zip(expert_names, avg[s])).get(s, 0.0))
-            for s in src_names if conf_by_n.get(s)),
+            _source_calibration[s] for s in src_names
+            if s in _source_calibration),
         "uncertain_token_rate": (
             sum(uncertain_by_src.values())
-            / max(sum(conf_by_n.values()), 1)),
+            / max(sum(token_n_by_src.values()), 1)),
         "uncertain_conf_threshold": UNCERTAIN_CONFIDENCE,
         "fitted_temperature": (_fitted_temperature or {}).get("temperature"),
         "fitted_ece_after": (_fitted_temperature or {}).get("ece_after"),

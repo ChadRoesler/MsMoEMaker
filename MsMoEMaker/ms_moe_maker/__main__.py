@@ -322,8 +322,8 @@ DESCRIBE = {
 # caller) historically imported them from __main__.
 from .cli import (_cmd_build, _cmd_bundle, _cmd_coil, _cmd_corpus, _cmd_curves,
                   _cmd_deltas, _cmd_eval, _cmd_export, _cmd_init,
-                  _cmd_llama_cpp, _cmd_loop_venv, _cmd_smoke, _cmd_validate,
-                  _print_eval_report, _defaults_template_body)
+                  _cmd_llama_cpp, _cmd_loop_train, _cmd_loop_venv, _cmd_smoke,
+                  _cmd_validate, _print_eval_report, _defaults_template_body)
 
 
 # The dispatch table, at module scope so it is one definition rather than a
@@ -343,6 +343,7 @@ COMMAND_HANDLERS = {
     "deltas": _cmd_deltas,
     "coil": _cmd_coil,
     "loop-venv": _cmd_loop_venv,
+    "loop-train": _cmd_loop_train,
     "llama-cpp": _cmd_llama_cpp,
 }
 
@@ -515,18 +516,56 @@ def main(argv=None):
                          "with --make and REMEMBERED, or checked there. "
                          "Default: ~/.msmoe/venvs/loopwise")
     ap.add_argument("--dir", dest="dir", default="",
-                    help="llama-cpp: where the build lives - cloned there "
-                         "with --make and REMEMBERED, or checked there. "
-                         "Default: ~/.msmoe/llama.cpp")
+                    help="llama-cpp --make / loop-train: where the clone "
+                         "lives - cloned there and REMEMBERED, or used "
+                         "there. Default: ~/.msmoe/llama.cpp (llama-cpp), "
+                         "~/.msmoe/loopwise (loop-train)")
     ap.add_argument("--repo", dest="repo", default="",
-                    help="llama-cpp --make: the repo to clone "
-                         "(default ggml-org/llama.cpp; the NVIDIA fork's "
-                         "Dory2/loop work is shan18/llama.cpp)")
+                    help="llama-cpp --make / loop-train: the repo to clone "
+                         "(llama-cpp default ggml-org/llama.cpp - the "
+                         "NVIDIA fork's Dory2/loop work is shan18/llama.cpp; "
+                         "loop-train default demartinogiuseppe/loopwise)")
     ap.add_argument("--branch", dest="branch", default="",
-                    help="llama-cpp --make: the branch to build "
-                         "(e.g. nemotron-academia on shan18/llama.cpp)")
+                    help="llama-cpp --make / loop-train: the branch to use "
+                         "(e.g. nemotron-academia on shan18/llama.cpp; "
+                         "pin loopwise with e.g. v0.1.4 to match the venv)")
     ap.add_argument("--cpu", dest="cpu", action="store_true",
                     help="llama-cpp --make: plain build, no -DGGML_CUDA=ON")
+    ap.add_argument("--model", dest="model", default="",
+                    help="loop-train: the base to loop (default: the "
+                         "recipe's base; a local dir - e.g. the "
+                         "abliterated_base - trains on that instead)")
+    ap.add_argument("--steps", dest="steps", type=int, default=2000,
+                    help="loop-train: training steps (default 2000)")
+    ap.add_argument("--lr", dest="lr", type=float, default=2e-4,
+                    help="loop-train: learning rate (default 2e-4)")
+    ap.add_argument("--seed", dest="seed", type=int, default=0,
+                    help="loop-train: the training seed")
+    ap.add_argument("--dataset", dest="dataset", default="",
+                    help="loop-train: HF dataset id (e.g. "
+                         "HuggingFaceFW/fineweb-edu); else uptrain's "
+                         "default wikitext")
+    ap.add_argument("--dataset-config", dest="dataset_config", default="",
+                    help="loop-train: HF dataset config (e.g. sample-10BT)")
+    ap.add_argument("--text-file", dest="text_file", default="",
+                    help="loop-train: plain-text training file instead of "
+                         "an HF dataset")
+    ap.add_argument("--prelude", dest="prelude", type=int, default=None,
+                    help="loop-train: override the probe's prelude layers")
+    ap.add_argument("--coda", dest="coda", type=int, default=None,
+                    help="loop-train: override the probe's coda layers")
+    ap.add_argument("--core-layers", dest="core_layers", type=int,
+                    default=None,
+                    help="loop-train: override the probe's core layers")
+    ap.add_argument("--max-iters", dest="max_iters", type=int, default=None,
+                    help="loop-train: override the probe's iterations")
+    ap.add_argument("--fp16", dest="fp16", action="store_true",
+                    help="loop-train: fp16 frozen weights instead of bf16 "
+                         "(GPUs without fast bf16)")
+    ap.add_argument("--smoke", dest="smoke", action="store_true",
+                    help="loop-train: a few steps on a tiny random model, "
+                         "CPU, no download - checks the venv + clone "
+                         "before the real run")
     ap.add_argument("--with-data", dest="with_data", action="store_true",
                     help="bundle: include the synth corpora. Off by default "
                          "because a corpus runs to gigabytes and a surprise "

@@ -17,13 +17,26 @@
 #   ms-moe-maker eval recipe.gauntlet-code-0.5B.yaml     # enrichment + GATE
 #                                                        # CALIBRATION
 #
-# THE LOOPWISE PORTION IS BAKED IN. The `loop:` block below runs the frozen-
-# weight probe on the (decensored) base: layer redundancy, the best loop
-# candidate, the predicted post-training perplexity ratio and the verdict
-# land in loop_probe.json / loop_probe.md beside the run, and the build
-# continues with the base unchanged. To go further, uncomment `adapter:`
-# (and set `probe: false`) to apply a trained loop adapter instead - the
-# stage unrolls it into a plain base the build is repointed at.
+# THE LOOPWISE PORTION IS BAKED IN, PROBE FIRST. The `loop:` block below runs
+# the frozen-weight probe on the (decensored) base: layer redundancy, the
+# best loop candidate, the predicted post-training perplexity ratio and the
+# verdict land in loop_probe.json / loop_probe.md beside the run, and the
+# build continues with the base unchanged.
+#
+# THE MIDDLE AGE, WHEN THE PROBE SAYS WORTH IT:
+#   ms-moe-maker loop-train recipe.gauntlet-code-0.5B.yaml
+#     # trains the probe's pick (P6 C12 2x3 on this base), out of process in
+#     # the loop venv, ~hours; adapter -> gauntlet-code-runs/0.5B/loop_adapter
+#     # plus loop_train.json and a training_curve.jsonl the `curves` verb draws
+#   ms-moe-maker loop-train recipe.gauntlet-code-0.5B.yaml --model gauntlet-code-runs/0.5B/abliterated_base
+#     # loop the DECENSORED base instead - then set abliterate.enabled: false
+#     # below, because the decensor must not run twice on the unrolled base
+# THEN THE THIRD AGE: set `loop.adapter:` to that adapter dir (and
+# `probe: false`) - the build's loop.apply stage unrolls it into a plain
+# base and repoints everything downstream at it. The training always uses
+# injection none, the only kind that unrolls EXACTLY - which is why the
+# published gdm32569 adapter (trained with gated injection) would be refused
+# at apply time. Roll our own.
 #
 # THEN THE HANDOFF - the whole reason the adapters are saved:
 #   ms-moe-maker deltas recipe.gauntlet-code-0.5B.yaml
@@ -107,9 +120,9 @@ loop:
   enabled: true
   probe: true
   min_saving: 0.10
-  # Apply a TRAINED loop adapter instead of / after the probe: unrolled into
-  # a plain base the build is repointed at. The adapter's own base wins.
-  # adapter: gdm32569/loopwise-qwen2.5-0.5b
+  # The trained adapter from `ms-moe-maker loop-train` (local dir; its base
+  # wins): unrolled into a plain base the build is repointed at.
+  # adapter: gauntlet-code-runs/0.5B/loop_adapter
   # probe: false
 
 runtime:
@@ -188,4 +201,9 @@ eval:
   num_samples: 16
   held_out_fraction: 0.15
   dead_threshold: 1.2
-  max_new_tokens: 3072
+  # 0 = UNBOUNDED: every sample runs until it stops on its own. The first
+  # gauntlet eval at 3072 cut off ~70% of the MoE's generations (avg_length
+  # 1108 = the cap, not the answer), so every quality row was a LOWER BOUND
+  # on truncated output. Unbounded costs more wall clock - the MoE rambles
+  # - but it is the setting that makes the truncation caveat impossible.
+  max_new_tokens: 0

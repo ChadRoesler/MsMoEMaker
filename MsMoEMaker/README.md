@@ -617,14 +617,17 @@ before any specialist trains, so the stitched MoE inherits it too.
 
 #### `loop:` — probe whether looping the backbone would pay
 
-Runs the [loopwise](https://github.com/demartinogiuseppe/loopwise) probe with
-frozen weights (minutes, no training): it measures the base's layer
-redundancy and estimates whether a looped backbone is worth the quality cost.
-The verdict, the predicted post-training perplexity ratio with its range, and
-the recommended layers land in `loop_probe.json` (and `loop_probe.md`) beside
-the run; the build continues with the base **unchanged** — `probe_only: true`
-is the only supported shape, and validate refuses a recipe that asks for the
-uptrain→unroll path until it ships.
+The `loop:` block has three ages, in order: **probe** (measure, frozen
+weights, minutes — a build stage), **train** (distill the loop into the base,
+hours — the `loop-train` verb, below), and **apply** (unroll a trained adapter
+into a plain base the build uses — the `loop.adapter` stage). The probe runs
+the [loopwise](https://github.com/demartinogiuseppe/loopwise) measurement: it
+reads the base's layer redundancy and estimates whether a looped backbone is
+worth the quality cost. The verdict, the predicted post-training perplexity
+ratio with its range, and the recommended layers land in `loop_probe.json`
+(and `loop_probe.md`) beside the run; the build continues with the base
+**unchanged** — `probe_only: true` is the only supported shape for the
+*build*, because training a loop is a separate, deliberate spend.
 
 loopwise needs transformers ≥ 5.10, which the proven training path must not
 be forced to adopt — so it runs **out of process, in its own venv**. One
@@ -633,7 +636,8 @@ command creates it, and nothing is ever installed behind the build's back:
 ```bash
 ms-moe-maker loop-venv            # check: path, versions; exit 2 names the fix
 ms-moe-maker loop-venv --make     # create ~/.msmoe/venvs/loopwise,
-                                  #   install loopwise + ms-moe-maker + accelerate
+                                  #   install loopwise + ms-moe-maker +
+                                  #   accelerate + datasets
 ms-moe-maker loop-venv --make --venv-dir /data/venvs/loopwise
                                   # create it WHERE YOU KEEP THINGS, and
                                   #   remember the location - builds find it
@@ -660,6 +664,35 @@ The probe stage is `loop.probe`; the adapter stage is `loop.apply`, which runs
 *before* `abliterate.base` so the decensor grades the unrolled base the build
 will actually use. Both sit on the same side of the self-grading line as
 preflight and `gate.experts`.
+
+**Training the loop** — `ms-moe-maker loop-train recipe.yaml` is the middle
+age. It reads the probe's recommended configuration out of `loop_probe.json`,
+clones the loopwise repo (the training script ships only there, not in pip —
+`--dir`/`--repo`/`--branch` pin it, default `~/.msmoe/loopwise`, remembered
+like the llama-cpp build), and runs the published loopwise training recipe
+**out of process in the loop venv**: logit distillation + hidden trajectory
+KD + 0.1 LM loss, LoRA r=64 per iteration, `--save-every`/`--resume` for
+overnight kills. The adapter lands at `{output_root}/loop_adapter`, beside a
+`loop_train.json` record (recipe, config, exact command, clone commit) and a
+`training_curve.jsonl` the `curves` verb draws.
+
+```bash
+ms-moe-maker loop-train recipe.yaml                # probe's pick, recipe's base
+ms-moe-maker loop-train recipe.yaml --steps 4000 --seed 42
+ms-moe-maker loop-train recipe.yaml --model gauntlet-code-runs/0.5B/abliterated_base
+                                                   # loop the decensored base;
+                                                   #   then set abliterate off
+ms-moe-maker loop-train recipe.yaml --smoke        # tiny random model, CPU:
+                                                   #   checks venv + clone first
+```
+
+One constraint is hard: the training always uses `--injection none`, because
+loopwise's own measurements show only injection-none unrolls **exactly** —
+and the apply stage refuses approximate unrolls rather than ship one. The
+base defaults to the recipe's base (a portable adapter; apply unrolls it and
+the decensor grades the result). Training on a local checkpoint instead
+(`--model …`) prints the abliterate-off rule when that base is already
+decensored, so the decensor never runs twice.
 
 #### `smoke:` and `roots:` — the small print
 

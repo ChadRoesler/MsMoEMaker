@@ -302,7 +302,7 @@ def test_make_runs_the_three_commands(tmp_path):
     assert calls[0] == [sys.executable, "-m", "venv", str(tmp_path)]
     py = vmod.python_exe(str(tmp_path))
     assert calls[1] == [py, "-m", "pip", "install", "loopwise",
-                        "ms-moe-maker", "accelerate"]
+                        "ms-moe-maker", "accelerate", "datasets"]
 
 
 # ── the verb ─────────────────────────────────────────────────────────────────
