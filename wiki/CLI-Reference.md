@@ -4,7 +4,8 @@ Validated against commit/tag: main (unreleased)
 
 The command surface. Prose goes to stderr; `--json` puts JSON Lines events on
 stdout for machine consumers. Commands: `init`, `describe`, `validate`, `build`,
-`smoke`, `eval`, `corpus`, `export`, `bundle`.
+`smoke`, `eval`, `corpus`, `export`, `bundle`, `deltas`, `coil`, `curves`,
+`loop-venv`, `loop-train`, `llama-cpp`.
 
 ## Commands
 
@@ -177,7 +178,7 @@ stamped recipe under `coils/`, every decision in `coils/coil.json`.
 ms-moe-maker coil recipe.yaml --target-enrichment 1.3
 ms-moe-maker coil recipe.yaml --tighten-width 0.5 --enrichment-floor 1.2
 ms-moe-maker coil recipe.yaml --target-enrichment 1.3 \
-    --loop-adapters gdm32569/loopwise-qwen2.5-0.5b,hf/other --max-coils 5 --dryrun
+    --loop-adapters runs/x/loop_adapter,runs/y/loop_adapter --max-coils 5 --dryrun
 ```
 
 Quality mode climbs `router.epochs` (cap 6.0) then `router_mix_total`
@@ -190,7 +191,10 @@ appends the LAST rung: trained loopwise adapters, tried one per coil — each
 replaces the base (unrolled via `loop.adapter`), so everything downstream
 retrains. Dead experts or an unmeasured router stop the loop in either
 mode; the source recipe is never edited; `coil.json` carries the
-self-licking-ice-cream caveat beside the numbers.
+self-licking-ice-cream caveat beside the numbers. Adapters on the rung must
+be injection-none trained (`loop-train`'s contract): the apply stage refuses
+approximate unrolls, so a gated-injection adapter like the published
+`gdm32569` one is refused there.
 
 ### `loop-venv`
 
@@ -208,7 +212,37 @@ loopwise needs transformers ≥ 5.10, which is exactly why it gets its own
 venv instead of the trainer's; `loop.python` in the recipe overrides the
 managed path. `--venv-dir` creates the venv where you keep things and
 REMEMBERS the location (one line in `~/.msmoe/loop-venv-dir`), so builds
-resolve: `loop.python` → remembered location → the default.
+resolve: `loop.python` → remembered location → the default. The venv also
+carries `datasets` (loop-train's data loader) since this version; an older
+venv gets the exact pip line from loop-train's refusal.
+
+### `loop-train`
+
+The middle age of the `loop:` block: train the loop the probe recommended.
+Reads the best candidate out of `loop_probe.json`, clones the loopwise repo
+(the training script ships only there — `--dir`/`--repo`/`--branch` pin it,
+default `~/.msmoe/loopwise`, remembered), and runs the published loopwise
+training recipe out of process in the loop venv. Refuses with the remedy on
+every missing prerequisite: no venv (`loop-venv --make`), no `datasets` (one
+pip line), no probe (run the build first).
+
+```bash
+ms-moe-maker loop-train recipe.yaml             # probe's pick, recipe's base
+ms-moe-maker loop-train recipe.yaml --steps 4000 --seed 42
+ms-moe-maker loop-train recipe.yaml --model runs/x/abliterated_base
+                                                # loop the decensored base;
+                                                #   then set abliterate off
+ms-moe-maker loop-train recipe.yaml --smoke     # tiny random model, CPU, no
+                                                #   download: checks venv + clone
+```
+
+The adapter lands at `{output_root}/loop_adapter` with a `loop_train.json`
+record (recipe, config, exact command, clone commit) and a
+`training_curve.jsonl` the `curves` verb draws. One constraint is hard:
+`--injection none`, always — the only kind that unrolls EXACTLY, which the
+apply stage requires. Set `loop.adapter` to the result and `probe: false`,
+then rebuild; when the base was a local (already decensored) checkpoint, set
+`abliterate.enabled: false` too, so the decensor never runs twice.
 
 ### `llama-cpp`
 
@@ -228,26 +262,31 @@ the GGUF unproven. `--dir` is remembered; the resolve ladder is recipe
 
 ### `curves`
 
-The training trajectories as an ASCII line chart: loss and lr **overlaid on
-one grid with dual y-axes** (left = loss, right = lr — they live on
-different scales, and pretending one axis could hold both is how charts
-lie). Loss draws with the heavy box set, lr with the light set, `┼` marks
-where they cross. One chart per specialist plus the router gate, rendered
-from the `training_curve.jsonl` files the trainers write (one JSON line per
-logging step, flushed as it goes — a killed run keeps every step it paid
-for).
+The training trajectories as an ASCII chart with two y-axes: loss on the
+left, lr on the right — one chart per specialist, the router gate, and a
+trained loop, rendered from the `training_curve.jsonl` files the trainers
+write (one JSON line per logging step, flushed as it goes — a killed run
+keeps every step it paid for). The renderer's language is deliberate:
+
+- loss draws square-cornered (red on a terminal), lr round-cornered (cyan)
+- an edge both curves traverse draws heavy, in gold — the shared run
+- a perpendicular straight crossing draws double-struck on loss's axis
+  (`╫` / `╪`), magenta
+- a corner kiss (both curves in one cell, no shared edge) draws `✜`, green
+- a shared entry runs in as a visible `━`; every curve runs out to the right
+  edge, so nothing ends in a stub
 
 ```bash
 ms-moe-maker curves recipe.yaml   # loss + lr line chart, dual axes, per stage
 ```
 
-On a real terminal the chart is **colored**: loss red, lr cyan, crossings
-yellow, axis labels matching their series. Piped output (logs, `tee`) stays
-plain bytes, `NO_COLOR` is honored, and `--json` never colors.
+Deterministic: the same entries produce the same bytes, pinned by tests.
+Colors appear only on a real terminal, `NO_COLOR` is honored, and piped
+output (logs, `tee`) or `--json` stays plain bytes.
 
 Exit 0 when at least one curve exists, exit 2 with the remedy when none do —
 the recorder ships in this version, so the curves appear after the next
-training run. No dependencies, deterministic output.
+training run. No ML dependencies.
 
 ## Global flags
 

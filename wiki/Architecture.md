@@ -11,37 +11,47 @@ check. The ids are a public contract — the JSON event stream and the manifest
 key off them.
 
 1. `preflight` — check the box: torch, disk, base model, llama.cpp.
-2. `abliterate.base` — *optional*. Decensor the base with a vendored core —
+2. `loop.apply` — *optional*. Unroll a trained loopwise adapter into a plain
+   base at `{output_root}/looped_base` and repoint the build at it. The
+   adapter's own base wins; the unroll refuses approximate input injections.
+3. `abliterate.base` — *optional*. Decensor the base with a vendored core —
    heretic (the measured default), oathburn (its maintained fork, same study)
    or apostate (single-shot deterministic diode/KCRN) — in its own subprocess,
    chosen by `abliterate.engine`.
-3. `data.corpus` — collect each expert's corpus (stack / hf / gh / local).
-4. `data.synth` — generate synthetic corpora (tools + reasoning experts).
-5. `finetune.{expert}` — LoRA-tune each specialist on its corpus.
-6. `gate.experts` — advisory: did the specialists diverge, and can a router tell
+4. `loop.probe` — *optional*. Measure the base's layer redundancy with
+   loopwise, frozen weights, out of process: the verdict and the recommended
+   loop config land in `loop_probe.json` / `loop_probe.md`. The base never
+   changes — the training itself is the `loop-train` verb, not a stage.
+5. `data.corpus` — collect each expert's corpus (stack / hf / gh / local).
+6. `data.synth` — generate synthetic corpora (tools + reasoning experts).
+7. `finetune.{expert}` — LoRA-tune each specialist on its corpus.
+8. `gate.experts` — advisory: did the specialists diverge, and can a router tell
    them apart?
-7. `stitch` — splice the specialists into a `Qwen2Moe` skeleton (streaming, one
+9. `stitch` — splice the specialists into a `Qwen2Moe` skeleton (streaming, one
    shard in memory at a time).
-8. `router` — train only the router gate weights on a stratified expert mix.
-9. `export.gguf` — convert to GGUF via llama.cpp and smoke-test it.
+10. `router` — train only the router gate weights on a stratified expert mix,
+    then fit the gate's temperature on held-out rows — one scalar, baked as
+    a plain weight rescale, with the before/after ECE in
+    `router_calibration.json`.
+11. `export.gguf` — convert to GGUF via llama.cpp and smoke-test it.
 
 ## Modules
 
 | Module | Role |
 | --- | --- |
-| `recipe.py` | recipe dataclasses, parse, validate |
-| `config.py` | resolve recipe + defaults + env into a frozen `PipelineConfig` |
-| `builder.py` | orchestrates the stages |
-| `data.py` | corpus collection + synth trace generation |
-| `finetune.py` | LoRA specialist training |
-| `stitch.py` / `_moe_stitch.py` | streaming MoE stitcher |
-| `router.py` | router-only training |
-| `export.py` | GGUF export + smoke |
-| `eval.py` | routing / quality measurement |
-| `manifest.py` | run manifest (`msmoe-run.json`) |
-| `stages.py` | the stage vocabulary + plan |
-| `heretic/` | vendored Heretic ablation core (AGPL-3.0) |
-| `dotenv.py` | `.env` loader (HF_TOKEN, etc.) |
+| `config/` | recipe dataclasses + parse + validate; pipeline resolution and knobs |
+| `run/` | the builder, the stage vocabulary/plan, preflight |
+| `train/` | LoRA specialist training, router training, gate calibration, curves |
+| `moe/` | the streaming stitcher + provenance |
+| `eval/` | the harness: routing / quality / expert-divergence measurement |
+| `deltas/` | the compact archive (pack / materialize) |
+| `coil/` | the closed search loop (ladder, judge, account) |
+| `loop/` | loopwise integration: probe, apply (unroll), train (uptrain driver), venv doorman |
+| `abliterate/` | vendored decensor cores: heretic, oathburn (fork), apostate (diode/KCRN) |
+| `box/` | `describe` (the published contract), dotenv, tiers/templates |
+| `cli/` | one module per verb; `__main__.py` keeps argparse + the dispatch table |
+| `bundle.py` | recipe stamping and the handoff zip |
+| `llama_cpp.py` | the managed llama.cpp build |
 
 ## Contracts
 

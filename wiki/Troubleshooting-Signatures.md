@@ -155,3 +155,51 @@ No Hugging Face token. Put `HF_TOKEN=...` in a `.env` next to the recipe
 
 The run directory was built by a different resolved config. Continue the exact
 lineage with the original `--defaults`, or fork it with `--force`.
+
+## `[restitch] ...` (the stitch's loud exits)
+
+The stitch only skips when its provenance holds; every reason it re-stitches
+is now printed, so a rebuild that re-stitches always says why:
+
+- `[restitch] --force: ...` — a forced run redoes every stage by design.
+- `[restitch] no skeleton at <path> - the stitch has not run, or its save was
+  interrupted. Restitching.` — config.json is written LAST, so a stitch
+  killed mid-write leaves a config-less skeleton and the next build repairs
+  it. If this recurs on every build, something removes the skeleton between
+  runs — the timestamps on the specialist dirs name when.
+- `[restitch] skeleton on disk was built for [...], recipe says [...]` or
+  `[restitch] specialist X changed since the stitch (mtime: ...)` — a real
+  provenance break: the recipe's expert list/order changed, or a specialist
+  file moved. The discard line (`restitched skeleton - discarding the old
+  trained router ...`) is the CONSEQUENCE, never the cause — the sentence
+  above it is the one that names the drifting file.
+
+Consecutive `--force` runs used to read as a mystery retrain loop because
+both exits were silent. They are not any more.
+
+## `router retraining: <reason>` (the knob stamp)
+
+The router stage stamps its knobs and only skips when they match. This line
+names what drifted — epochs, the mix size, the calibration fraction, a
+corpus change — so a router retrain always explains itself. The stitch
+discard line and this one are the two sentences to read first when a build
+"should have skipped".
+
+## loop-train refusals (exit 2, the remedy in the message)
+
+- `no loopwise environment` — run `ms-moe-maker loop-venv --make` (or set
+  `loop.python`). The uptrain runs there, out of the build process.
+- `the loop venv has no datasets` — `pip install datasets` into the venv;
+  fresh venvs from `loop-venv --make` ship it.
+- `no loop_probe.json in the run dir` — run the build with
+  `loop: enabled: true` first: loop-train trains the configuration the probe
+  recommended, and sweeps are explicit `--prelude/--coda/--core-layers/
+  --max-iters` overrides, never silent defaults.
+
+## `loop apply failed` / the unroll refuses an injection
+
+The apply stage refuses approximate unrolls (`injection_policy="error"`):
+only `--injection none` unrolls exactly. An adapter trained with
+gated/linear/add injection — including the published `gdm32569` ones — is
+refused there. Train your own with `ms-moe-maker loop-train`, which pins
+`--injection none` unconditionally.

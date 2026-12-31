@@ -205,6 +205,13 @@ Primary options include:
 - `accum`
 - `lr`
 - `aux_loss_coef`
+- `gate_calib_fraction` — share of the router mix held out to fit the gate's
+  temperature: one scalar, baked into the gate weights as a plain rescale,
+  that makes the softmax confidence honest. `0` disables; the fit and the
+  before/after ECE land in `router_calibration.json` and the eval report.
+- `grad_ckpt` — recompute activations in backward instead of storing them.
+  `true` is the small-box default; `false` is faster wherever the activations
+  fit (measured: 37 GB resident on a 128 GB Spark, chip at 96%).
 - synth mix controls (for generated experts)
 
 What it changes:
@@ -366,7 +373,45 @@ Notes:
   `trial_index`, `checkpoint_action`, `quantization`, `export: adapter`,
   `modifier` under `engine: apostate`; `apostate_method` under the study
   engines) — a recipe that asks for 200 trials and gets one deterministic pass
-  would measure something it never asked for.
+   would measure something it never asked for.
+
+## `loop` block (loopwise: probe, train, apply)
+
+Three ages, in order: **probe** (measure, frozen weights, minutes — a build
+stage), **train** (distill the loop into the base, hours — the `loop-train`
+verb), and **apply** (unroll a trained adapter into a plain base the build
+uses — the `loop.adapter` stage).
+
+```yaml
+loop:
+  enabled: true
+  probe: true            # run the measurement (default true)
+  min_saving: 0.10       # smallest param-saving fraction a candidate must clear
+  # python: /path/to/loopwise-venv-python   # default: the managed venv
+  # adapter: runs/x/loop_adapter            # unroll a trained adapter instead
+  # probe: false                            #   (probe and adapter coexist)
+```
+
+- `enabled` — whether the block is on at all. The probe stage refuses a box
+  without the loopwise venv and names `loop-venv --make`.
+- `probe` — run the measurement; it never trains and never changes the base.
+  The verdict, the predicted post-training perplexity ratio with its range,
+  and the recommended prelude/coda/core config land in `loop_probe.json` and
+  `loop_probe.md` beside the run.
+- `min_saving` — feeds loopwise's candidate filter (default `0.10`).
+- `python` — the interpreter the loop stages run in, out of process:
+  loopwise needs transformers ≥ 5.10, which the proven training path must
+  not adopt. Empty = the managed `~/.msmoe/venvs/loopwise`.
+- `adapter` — a trained loop adapter (HF id or local dir): `loop.apply`
+  unrolls it into `{output_root}/looped_base` and repoints the build at that
+  base. The base recorded inside the adapter wins. The unroll refuses a
+  trained input injection rather than approximate it — which is why
+  `loop-train` always trains with `--injection none`.
+
+`probe_only: true` is the only shape the build accepts — training a loop is
+the separate, deliberate `loop-train` verb; validate refuses a recipe that
+asks otherwise. Stage order: `loop.apply` runs *before* `abliterate.base`
+(the decensor grades the unrolled base), `loop.probe` runs *after* it.
 
 ## `reasoning` (two knobs, two different questions)
 

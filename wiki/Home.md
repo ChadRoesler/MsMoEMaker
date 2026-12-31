@@ -1,6 +1,6 @@
 # MsMoEMaker Wiki
 
-Validated against commit/tag: master (unreleased)
+Validated against commit/tag: main (unreleased)
 
 This wiki is the operational handbook layer for MsMoEMaker.
 Use it for deep how-to guidance, tuning playbooks, and runbook practices.

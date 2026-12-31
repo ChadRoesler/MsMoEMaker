@@ -29,6 +29,14 @@ Validated against commit/tag: main (unreleased)
   specialist trains from it. Runs in its own process.
 - **Event stream**: JSON Lines events emitted under `--json`.
 - **Manifest**: Run-state metadata used for tracking and compatibility checks.
+- **Loop probe / loop train / loop apply**: The three ages of the `loop:`
+  block. The probe measures layer redundancy with loopwise, frozen weights,
+  out of process, and predicts the post-training perplexity cost of looping
+  (an estimate calibrated on real training runs — reliable for rejecting bad
+  candidates, not a guarantee). `loop-train` (a verb, not a stage) trains the
+  loop the probe recommended, always with `--injection none` — the only kind
+  that unrolls exactly. `loop.apply` unrolls the trained adapter into a plain
+  base the build uses.
 
 ## Data and model terms
 
@@ -38,6 +46,11 @@ Validated against commit/tag: main (unreleased)
 - **Router mix**: Curated dataset used to train router discrimination.
 - **Per-repo cap**: Corpus diversity control limiting contribution from a
   single repository.
+- **Delta archive**: A finished build's compact form — the base id, one LoRA
+  adapter per expert, the trained router gate, the provenance stamp and a
+  stamped recipe, sha256-stamped in a manifest. Everything else is
+  re-derivable from it: materialize re-merges, re-stitches, verifies and
+  applies the gates, refusing tampered or unrecorded archives.
 
 ## Reasoning terms
 
@@ -101,6 +114,21 @@ Validated against commit/tag: main (unreleased)
 - **Smoke test**: Post-build generation sanity check.
 - **Routing eval**: Measurement of whether routing prefers appropriate experts.
 - **Quality eval**: Measurement of output quality on evaluation prompts.
+- **Routing enrichment**: How many times more often an expert fires on its
+  own ground than a uniform gate would give it — the number the dead-expert
+  verdict and the coil's judge both read.
+- **Gate temperature**: ONE scalar fitted on held-out mix rows that makes the
+  gate's softmax confidence honest; baked in as a plain weight rescale
+  (`W ← W/T`), so the GGUF carries it with no engine changes. The fit and
+  the before/after ECE land in `router_calibration.json`.
+- **ECE**: Expected calibration error — how far the reported confidence sits
+  from the measured hit rate. Train-side (the fit's rows) and eval-side (the
+  probe's rows) both compute it on the mass of the source-mean logits, so
+  the two numbers are the same measurement on different rows.
+- **Coil**: One turn of `ms-moe-maker coil` — build, eval routing, judge,
+  nudge. The ladder is ordered cheapest-first (router epochs → mix → loop
+  adapters for quality; width rungs for size), and a long enough coil is
+  training on its own judge, which `coil.json` says beside the numbers.
 - **`reasoned`**: Share of an expert's outputs that opened AND closed a think
   block - the DISCIPLINE check, read against routing enrichment. High
   enrichment beside low `reasoned` is a named failure: the register of

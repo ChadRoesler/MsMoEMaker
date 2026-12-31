@@ -109,8 +109,8 @@ ms-moe-maker eval recipe.yaml --mode routing
 ms-moe-maker eval recipe.yaml --mode quality
 
 # The training trajectories as an ASCII line chart - loss and lr overlaid,
-# dual y-axes, per specialist and for the router gate, from the curves the
-# trainers record
+# dual y-axes, per specialist, the router gate, and a trained loop, from the
+# curves the trainers record
 ms-moe-maker curves recipe.yaml
 
 # Is any one repo eating a corpus? (exit 2 when findings exist)
@@ -914,6 +914,29 @@ warning names this command.
 Not finding it is a **warning**, never a failure: you still get the HF
 checkpoint, which is a real result. `export` and `smoke` are also the only two
 verbs that need no ML stack at all — see the install table above.
+
+### The training curves
+
+`ms-moe-maker curves recipe.yaml` draws every training trajectory the build
+recorded — each specialist, the router gate, and a trained loop — as an ASCII
+chart with two y-axes: **loss** on the left, **learning rate** on the right,
+overlaid step by step. The renderer's language is deliberate:
+
+- **loss** — square corners (red on a terminal); **lr** — round corners
+  (cyan). A curve's last point always runs out to the right edge, so nothing
+  ends in a stub.
+- **both curves on the same edge** — drawn heavy, in gold: the shared run.
+- **a perpendicular straight crossing** — double-struck on loss's axis, in
+  magenta (`╫` / `╪`).
+- **a corner kiss** (both curves in one cell, no shared edge) — `✜`, in
+  green.
+
+The chart is **deterministic** — the same entries, the same bytes, and the
+tests pin them — and colors appear only on a real terminal, honoring
+`NO_COLOR`; piped to a log or asked with `--json`, the output stays plain
+bytes. With no curves on disk the verb refuses and says why: the recorders
+write one curve per training, so the charts appear after the next run that
+actually trains.
 
 ### The delta archive
 
