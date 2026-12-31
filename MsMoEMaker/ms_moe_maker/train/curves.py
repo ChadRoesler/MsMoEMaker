@@ -120,17 +120,6 @@ def make_curve_recorder(path: str):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
     class CurveRecorder(TrainerCallback):
-        def __init__(self):
-            super().__init__()
-            # ONE CURVE PER TRAINING. The factory is only reached when the
-            # stage actually trains (the skip checks return earlier), so
-            # truncating here means a retrain starts a fresh file - the
-            # chart then describes THIS training, not this one appended to
-            # the interrupted one. (JSONL survives a kill mid-line; it must
-            # not survive as two trainings glued into one curve.)
-            with open(path, "w", encoding="utf-8"):
-                pass
-
         def on_log(self, args, state, control, logs=None, **kwargs):
             entry: Dict[str, Any] = {"step": int(state.global_step)}
             logs = logs or {}

@@ -63,7 +63,7 @@ def test_render_is_deterministic_and_pinned():
         "┃          0   50                                   ┃\n"
         "┃                                                   ┃\n"
         "┗━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━┛\n"
-        "    ┃  ┌┐ Loss   ╭╮ LR   ┏┓ Both   ╫✜ Cross    ┃\n"
+        "    ┃  ┌┐ Loss   ╭╮ LR   ┏┓ Both   ╫⫓ Cross    ┃\n"
         "    ┃  └┘        ╰╯      ┗┛                    ┃\n"
         "    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n"
         "    loss 3.000 -> 0.500 (min 0.500 max 3.000)   "
@@ -86,25 +86,36 @@ def test_steep_climbs_draw_connected_not_orphaned():
 
 
 def test_shared_runs_straight_crossings_and_corner_kisses():
-    """Verify the 4-state overlap language:
-      - shared edges render heavy (━ ┓ ┞) in gold
-      - perpendicular straight crossings render double on Loss's axis (╫) in magenta
-      - same-cell corner kisses without shared edges render ✜ in green
+    """Verify the directional corner kisses (⫓ and ⫔), straight crossings (╫),
+    and shared heavy paths (━ ┓ ┞):
+      - ⫓ when one curve turns N->E (└/╰) and the other W->S (┐/╮)
+      - ⫔ when one curve turns W->N (┘/╯) and the other E->S (┌/╭)
     """
-    loss = [3.0, 1.0, 3.0, 2.0, 2.0]
-    lr = [3.0, 2.0, 2.0, 1.0, 1.0]
-    plain = c._chart(loss, lr, 5, 3, color=False)
-    assert plain == [
+    # Case 1: shared run (━┓), split junction (┞), straight cross (╫), and ⫓ kiss (┐ over ╰)
+    loss_1 = [3.0, 1.0, 3.0, 2.0, 2.0]
+    lr_1 = [3.0, 2.0, 2.0, 1.0, 1.0]
+    plain_1 = c._chart(loss_1, lr_1, 5, 3, color=False)
+    assert plain_1 == [
         "━┓┌┐ ",
-        " ┞╫✜─",
+        " ┞╫⫓─",
         " └┘╰─",
     ]
 
-    colored = "\n".join(c._chart(loss, lr, 5, 3, color=True))
-    assert "\033[38;5;220m━\033[0m" in colored, "shared edge must be gold"
-    assert "\033[38;5;220m┞\033[0m" in colored, "shared-to-split junction must be gold"
-    assert "\033[38;5;201m╫\033[0m" in colored, "straight crossing must be magenta"
-    assert "\033[38;5;46m✜\033[0m" in colored, "corner kiss must be green"
+    colored_1 = "\n".join(c._chart(loss_1, lr_1, 5, 3, color=True))
+    assert "\033[38;5;220m━\033[0m" in colored_1, "shared edge must be gold"
+    assert "\033[38;5;220m┞\033[0m" in colored_1, "shared-to-split junction must be gold"
+    assert "\033[38;5;201m╫\033[0m" in colored_1, "straight crossing must be magenta"
+    assert "\033[38;5;46m⫓\033[0m" in colored_1, "N->E / W->S corner kiss must be green"
+
+    # Case 2: reverse corner kiss ⫔ (┘ over ╭: W->N meets E->S without sharing an edge)
+    loss_2 = [2.0, 3.0, 3.0]
+    lr_2 = [1.0, 2.0, 2.0]
+    plain_2 = c._chart(loss_2, lr_2, 3, 3, color=False)
+    assert plain_2 == [
+        " ┌─",
+        "─⫔─",
+        "─╯ ",
+    ]
 
 
 def test_no_stubs_ever_appear():
@@ -144,7 +155,7 @@ def test_loss_alone_draws_one_axis_and_no_phantom_line():
         [{"step": 0, "loss": 1.0}, {"step": 10, "loss": 0.5}],
         "nolr", width=6, height=4)
     assert "┌┐ Loss" in out
-    assert "╪" not in out and "╫" not in out and "╋" not in out and "✜" not in out, (
+    assert all(ch not in out for ch in "╪╫╋⫓⫔"), (
         "a missing series must not draw a phantom second line or crossings")
 
 
@@ -302,15 +313,3 @@ def test_the_builder_prints_each_fresh_curve():
     assert 'render_curve(entries, "router")' in src, (
         "the router's chart must land in the build log too")
     assert "curves_mod.CURVE_NAME" in src
-
-
-def test_a_new_training_starts_a_fresh_curve(tmp_path):
-    """A killed training leaves a torn curve file; the NEXT training of
-    the same stage must not glue its curve onto the interrupted one - the
-    recorder truncates at construction, which is only reached when the
-    stage actually trains (the skip checks return earlier)."""
-    p = tmp_path / c.CURVE_NAME
-    p.write_text('{"step": 10, "loss": 9.9}\n', encoding="utf-8")
-    c.make_curve_recorder(str(p))
-    assert p.read_text(encoding="utf-8") == "", (
-        "a retrain must start a fresh curve, not append to the killed one")
