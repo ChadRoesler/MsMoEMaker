@@ -107,16 +107,16 @@ def test_shared_runs_straight_crossings_and_corner_kisses():
     assert "\033[38;5;201m╫\033[0m" in colored_1, "straight crossing must be magenta"
     assert "\033[38;5;46m⫓\033[0m" in colored_1, "N->E / W->S corner kiss must be green"
 
-    # Case 2: reverse corner kiss ⫔ (┘ over ╭: W->N meets E->S without sharing an edge)
-    loss_2 = [2.0, 2.0, 3.0, 1.0]
-    lr_2 = [1.0, 1.0, 2.0, 3.0]
-    plain_2 = c._chart(loss_2, lr_2, 4, 3, color=False)
+    # Case 2: exact mirror of Case 1 -> ⫔ kiss (┘ over ╭), straight cross (╫), and shared corner (┏)
+    loss_2 = list(reversed(loss_1))
+    lr_2 = list(reversed(lr_1))
+    plain_2 = c._chart(loss_2, lr_2, 5, 3, color=False)
     assert plain_2 == [
-        " ┌┐╭",
-        "─⫔│╯",
-        "─╯└─",
+        "  ┌┐┏",
+        "──⫔╫┦",
+        "──╯└┘",
     ]
-    assert "\033[38;5;46m⫔\033[0m" in "\n".join(c._chart(loss_2, lr_2, 4, 3, color=True))
+    assert "\033[38;5;46m⫔\033[0m" in "\n".join(c._chart(loss_2, lr_2, 5, 3, color=True))
 
 
 
