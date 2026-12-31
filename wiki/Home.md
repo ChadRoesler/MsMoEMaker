@@ -63,7 +63,9 @@ If you need shared terminology:
 - The reference pages define behavior; the rest of the wiki explains practice.
 - Prefer runbooks/checklists over prose when documenting operations.
 - Update this wiki in the same PR that changes behavior.
-- Keep `Validated against commit/tag` current during release cycles.
+- Stamp the validation markers with `python tools/stamp_wiki.py vX.Y.Z` when
+  cutting a release — never by hand; the script refuses when pages disagree
+  or a page has no marker.
 
 ## Suggested maintenance cadence
 

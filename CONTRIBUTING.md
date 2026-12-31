@@ -48,6 +48,14 @@ When a PR changes user-visible behavior, update the wiki in the same PR:
 The wiki reference pages are the source of truth for behavior; the README is
 quick-start only.
 
+When cutting a release, stamp the wiki with one command — the `Validated
+against commit/tag` markers are never edited by hand:
+
+```bash
+python tools/stamp_wiki.py vX.Y.Z    # refuses when pages disagree or lack
+                                     # the marker; no-op when already stamped
+```
+
 ## Commit/PR expectations
 
 - Keep docs and behavior in sync.
