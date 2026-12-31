@@ -246,6 +246,11 @@ it is expensive: generation time is linear in this number and it is paid once
 per sample per expert per surface, so preflight counts the generations for you
 before you spend them.
 
+`max_new_tokens` is part of `build_id` — changing it makes the next BUILD
+refuse to resume a finished run dir (coil included). For an unbounded
+re-eval, flip it temporarily, run `eval` (a verb: it never refuses on
+`build_id`), then flip it back.
+
 What it changes:
 
 - confidence in build outcomes

@@ -154,7 +154,11 @@ No Hugging Face token. Put `HF_TOKEN=...` in a `.env` next to the recipe
 ## Resume refused: build mismatch
 
 The run directory was built by a different resolved config. Continue the exact
-lineage with the original `--defaults`, or fork it with `--force`.
+lineage with the original `--defaults`, or fork it with `--force`. The
+message names the moved field. The classic trap: flipping
+`eval.max_new_tokens` for an unbounded re-eval changes `build_id`, so the
+next build (or a coil's first build) refuses. Flip it back first — `eval`
+itself is a verb and never refuses on `build_id`.
 
 ## `[restitch] ...` (the stitch's loud exits)
 
