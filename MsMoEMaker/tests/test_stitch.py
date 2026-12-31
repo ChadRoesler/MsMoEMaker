@@ -206,6 +206,20 @@ class TestSkipPredicate:
         cfg = types.SimpleNamespace(output_root=str(tmp_path), force=False)
         assert stitch.stitch_is_done(cfg) is False
 
+    def test_the_silent_exits_now_explain_themselves(self, tmp_path, capsys):
+        """The mystery retrain loop: a forced run restitched, and a stitch
+        killed mid-write left no config.json (it is written LAST) - both
+        returned False without a word, so consecutive force runs read as a
+        mystery. Both exits must print their reason, the missing one with
+        the exact path."""
+        cfg = types.SimpleNamespace(output_root=str(tmp_path), force=False)
+        assert stitch.stitch_is_done(cfg) is False
+        assert "no skeleton at" in capsys.readouterr().out
+
+        forced = types.SimpleNamespace(output_root=str(tmp_path), force=True)
+        assert stitch.stitch_is_done(forced) is False
+        assert "--force" in capsys.readouterr().out
+
 
 class TestProvenance:
     """THE README'S HEADLINE CLAIM, AS TESTS.

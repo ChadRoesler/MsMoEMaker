@@ -108,6 +108,11 @@ ms-moe-maker eval recipe.yaml --mode routing
 # Does it answer better than one expert alone?
 ms-moe-maker eval recipe.yaml --mode quality
 
+# The training trajectories as an ASCII line chart - loss and lr overlaid,
+# dual y-axes, per specialist and for the router gate, from the curves the
+# trainers record
+ms-moe-maker curves recipe.yaml
+
 # Is any one repo eating a corpus? (exit 2 when findings exist)
 ms-moe-maker corpus recipe.yaml
 

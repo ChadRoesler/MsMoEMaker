@@ -95,12 +95,19 @@ def test_a_missing_loss_does_not_crash_the_heartbeat(stub_transformers):
 
 
 def test_no_bare_callback_is_handed_to_the_trainer():
-    """Static guard: the trainer must receive the factory's product."""
+    """Static guard: the trainer must receive the factories' products -
+    heartbeat AND curve recorder, never a module-level bare class."""
     import inspect
     from ms_moe_maker.train import finetune
     src = inspect.getsource(finetune)
-    assert "callbacks=[make_heartbeat_callback()]" in src
+    assert "make_heartbeat_callback()" in src
+    assert "make_curve_recorder(" in src, (
+        "the curve recorder must ride along - an unrecorded trajectory is a "
+        "chart that lies by omission")
     assert "callbacks=[HeartbeatCallback()]" not in src, (
+        "a module-level bare class cannot subclass TrainerCallback without "
+        "importing transformers at import time, which is why this is a factory")
+    assert "callbacks=[CurveRecorder()]" not in src, (
         "a module-level bare class cannot subclass TrainerCallback without "
         "importing transformers at import time, which is why this is a factory")
 

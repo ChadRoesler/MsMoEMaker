@@ -23,6 +23,7 @@ from typing import Optional
 
 from ..config import pipeline as cfg_module
 from ..run import stages as st
+from .curves import CURVE_NAME, make_curve_recorder
 
 
 def make_heartbeat_callback(print_interval: int = 100,
@@ -594,7 +595,12 @@ def fine_tune_specialist(config, safe_name: str, data_path: str,
         model=model,
         train_dataset=dataset,
         args=args,
-        callbacks=[make_heartbeat_callback()],
+        # The heartbeat prints; the curve recorder PERSISTS - one JSONL line
+        # per logging step (step, loss, lr) beside the specialist, so the
+        # trajectory survives the process and `ms-moe-maker curves` can draw
+        # it afterwards.
+        callbacks=[make_heartbeat_callback(),
+                   make_curve_recorder(os.path.join(out_dir, CURVE_NAME))],
         **{tok_key: tokenizer},
         **sft_extra,
     )

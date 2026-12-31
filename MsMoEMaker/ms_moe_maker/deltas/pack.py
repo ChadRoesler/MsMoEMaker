@@ -103,15 +103,67 @@ def _collect_adapters(config, dest: str, files: Dict[str, str]) -> None:
               "keeps the adapter beside the merged weights.")
 
 
+def _safetensors_keys(path: str) -> List[str]:
+    """The tensor names in a safetensors file - the header, parsed by hand,
+    because the rest of this module never asks a backend to decode bf16."""
+    with open(path, "rb") as fh:
+        n = int.from_bytes(fh.read(8), "little")
+        header = json.loads(fh.read(n).decode("utf-8"))
+    return [k for k in header if not k.startswith("__")]
+
+
+def _read_gates_raw(path: str, gate_keys: List[str]) -> Dict[str, Any]:
+    """Read gate tensors WITHOUT any backend decoding bf16.
+
+    safetensors' numpy reader hands bf16 tensors to numpy's dtype machinery,
+    and numpy below 2.1 has no 'bfloat16' - 'data type bfloat16 not
+    understood' is where the Spark's pack died TWICE (the read side, before
+    any cast could run). So the header is parsed by hand and the raw bytes
+    are converted here: bf16 -> fp32 is an exact bitshift, fp32 holds every
+    bf16 value, and the materializer casts back to the model's dtype
+    bit-exactly. Pure numpy, still no torch.
+    """
+    import numpy as np
+
+    with open(path, "rb") as fh:
+        n = int.from_bytes(fh.read(8), "little")
+        header = json.loads(fh.read(n).decode("utf-8"))
+        base = 8 + n
+        out: Dict[str, Any] = {}
+        for key in gate_keys:
+            info = header.get(key)
+            if not isinstance(info, dict):
+                raise MissingAdapters(
+                    f"{path} holds no tensor named {key!r}")
+            start, end = info["data_offsets"]
+            fh.seek(base + start)
+            raw = fh.read(end - start)
+            dtype = info["dtype"]
+            if dtype == "BF16":
+                u16 = np.frombuffer(raw, dtype="<u2")
+                arr = np.frombuffer((u16.astype("<u4") << 16).tobytes(),
+                                    dtype="<f4")
+            elif dtype == "F16":
+                arr = np.frombuffer(raw, dtype="<f2").astype("float32")
+            elif dtype == "F32":
+                arr = np.frombuffer(raw, dtype="<f4")
+            else:
+                raise MissingAdapters(
+                    f"{path}: gate dtype {dtype!r} is not one the archive "
+                    f"knows how to carry (BF16/F16/F32)")
+            out[key] = arr.reshape(info["shape"])
+        return out
+
+
 def _collect_router(config, dest: str, files: Dict[str, str]) -> List[str]:
     """The trained gate tensors + the MoE config, torch-free.
 
     The router checkpoint can be a single model.safetensors or sharded with
-    an index; both are read through safetensors' numpy framework, and the
-    gate tensors are re-packed into one small file the materializer can load
+    an index; the gates are read by parsing the safetensors header and
+    converting the bytes (see _read_gates_raw - no backend ever decodes
+    bf16), and re-packed into one small file the materializer can load
     without parsing shards.
     """
-    from safetensors import safe_open
     from safetensors.numpy import save_file as np_save
 
     router_dir = os.path.join(config.output_root, st.ARTIFACTS[st.ROUTER])
@@ -129,16 +181,13 @@ def _collect_router(config, dest: str, files: Dict[str, str]) -> List[str]:
             weight_map = json.load(fh)["weight_map"]
         gate_keys = [k for k in weight_map if _GATE_RE.match(k)]
         for shard in sorted(set(weight_map[k] for k in gate_keys)):
-            with safe_open(os.path.join(router_dir, shard),
-                           framework="np") as fh:
-                for k in gate_keys:
-                    if weight_map[k] == shard:
-                        gates[k] = fh.get_tensor(k)
+            gates.update(_read_gates_raw(
+                os.path.join(router_dir, shard),
+                [k for k in gate_keys if weight_map[k] == shard]))
     elif os.path.isfile(single):
-        with safe_open(single, framework="np") as fh:
-            for k in fh.keys():
-                if _GATE_RE.match(k):
-                    gates[k] = fh.get_tensor(k)
+        gate_keys = [k for k in _safetensors_keys(single)
+                     if _GATE_RE.match(k)]
+        gates.update(_read_gates_raw(single, gate_keys))
     else:
         raise MissingAdapters(f"{router_dir} has no safetensors weights")
     if not gates:

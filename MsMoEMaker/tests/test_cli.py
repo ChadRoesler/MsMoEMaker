@@ -284,6 +284,35 @@ class TestJsonStreamsOnEveryVerb:
         assert rc == 0
         assert kinds[-1] == "done"
 
+    def test_a_crashing_eval_exits_as_a_crash_not_a_finding(
+            self, lonely_recipe, monkeypatch, capsys):
+        """Exit 2 is DEAD EXPERTS - a finding that comes WITH a report on
+        disk. A crash wrote no report, and returning 2 made the gauntlet
+        script print 'DEAD EXPERTS' and carry on to the archive for a run
+        that measured nothing."""
+        import ms_moe_maker.eval as eval_pkg
+
+        def boom(config, spec=None):
+            raise RuntimeError("kaboom")
+
+        monkeypatch.setattr(eval_pkg, "run_eval", boom)
+        assert main(["eval", str(lonely_recipe)]) == 1
+        assert "Eval FAILED" in capsys.readouterr().out
+
+    def test_an_eval_that_cannot_run_exits_as_a_crash(
+            self, lonely_recipe, monkeypatch, capsys):
+        """'Could not run' means nothing was measured and no report exists -
+        the same crash class, so the script stops instead of archiving a run
+        whose numbers never happened."""
+        import types
+
+        import ms_moe_maker.eval as eval_pkg
+        fake = types.SimpleNamespace(ok=False, message="no trained model")
+        monkeypatch.setattr(eval_pkg, "run_eval",
+                            lambda config, spec=None: fake)
+        assert main(["eval", str(lonely_recipe)]) == 1
+        assert "Eval could not run" in capsys.readouterr().out
+
     def test_smoke_dryrun_streams(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
         recipe = tmp_path / "recipe.yaml"

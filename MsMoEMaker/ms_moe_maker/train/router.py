@@ -25,6 +25,7 @@ from ..run import stages as st
 # seeding behaviour - the exact failure a duplicate prompt generator exists
 # to create.
 from .finetune import _make_code_prompt  # noqa: F401  (re-export for callers)
+from .curves import CURVE_NAME, make_curve_recorder
 
 
 def router_dir(config) -> str:
@@ -69,6 +70,19 @@ def _knob_snapshot(config, expert_corpus_paths=None) -> dict:
     return snap
 
 
+def _read_router_stamp(config) -> Optional[dict]:
+    """The knob stamp beside the trained gate, or None when nothing readable
+    is there - the absence cases router_is_done treats as not-done."""
+    stamp_path = os.path.join(router_dir(config), "router_knobs.json")
+    if not os.path.isfile(stamp_path):
+        return None
+    try:
+        with open(stamp_path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
 def router_is_done(config, expert_corpus_paths=None) -> bool:
     """Is the router-trained MoE already on disk? See finetune.specialist_is_done.
 
@@ -94,15 +108,42 @@ def router_is_done(config, expert_corpus_paths=None) -> bool:
     # long before the specialists themselves are. See stages.weights_present.
     if not st.weights_present(d):
         return False
-    stamp_path = os.path.join(d, "router_knobs.json")
-    if not os.path.isfile(stamp_path):
-        return False
-    try:
-        with open(stamp_path, encoding="utf-8") as fh:
-            stamp = json.load(fh)
-    except (OSError, ValueError):
+    stamp = _read_router_stamp(config)
+    if stamp is None:
         return False
     return stamp == _knob_snapshot(config, expert_corpus_paths)
+
+
+def router_stamp_diff(config, expert_corpus_paths=None) -> str:
+    """WHY the trained gate on disk is not this run's gate, in words.
+
+    The silent False above is the mystery generator: "it retrained the
+    router again" with no reason is how a real divergence hides behind a
+    shrug. The stitch provenance already prints its drift reasons; the
+    builder prints this one the same way. Empty string = not a drift case
+    (no router on disk, force, half-written save) - those are normal
+    builds, not surprises worth a line.
+    """
+    if config.force:
+        return ""
+    d = router_dir(config)
+    if not os.path.exists(os.path.join(d, "config.json")):
+        return ""
+    if not st.weights_present(d):
+        return ""
+    stamp = _read_router_stamp(config)
+    if stamp is None:
+        return ("router_knobs.json is missing or unreadable - a gate trained "
+                "before the stamp existed cannot be verified")
+    want = _knob_snapshot(config, expert_corpus_paths)
+    if stamp == want:
+        return ""
+    diff = []
+    for key in sorted(set(stamp) | set(want)):
+        if stamp.get(key) != want.get(key):
+            diff.append(f"{key}: {stamp.get(key)!r} -> {want.get(key)!r}")
+    return "; ".join(diff) if diff else (
+        "the on-disk stamp and this run's knobs disagree")
 
 
 def _mix_rng(config) -> "random.Random":
@@ -419,6 +460,11 @@ def train_router(config, safe_names: List[str],
             report_to="none",
             save_strategy="no",
         ),
+        # The router's own curve, beside the trained MoE - same contract as
+        # the specialists' (see train.curves): one JSONL line per logging
+        # step, flushed, so `ms-moe-maker curves` can draw the gate's
+        # convergence afterwards.
+        callbacks=[make_curve_recorder(os.path.join(out_dir, CURVE_NAME))],
         train_dataset=tokenized,
         data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
     )

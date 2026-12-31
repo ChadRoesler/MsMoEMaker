@@ -152,8 +152,8 @@ def test_a_run_without_the_router_refuses(tmp_path, monkeypatch, capsys):
 
 def test_packing_is_torch_free_by_source():
     """The packer's promise, pinned at source level like the other no-heavy
-    -dep guarantees: no torch import, and safetensors is read through its
-    numpy framework so tensors flow as numpy arrays.
+    -dep guarantees: no torch import, and the gates are read by parsing the
+    safetensors header and converting bytes - no backend ever decodes bf16.
 
     NOTE the import form: `from ms_moe_maker.deltas import pack` binds the
     FUNCTION - the package re-exports it by name, shadowing the submodule -
@@ -162,9 +162,52 @@ def test_packing_is_torch_free_by_source():
     pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
     src = inspect.getsource(pack_mod)
     assert "import torch" not in src
-    assert 'framework="np"' in src, (
-        "the router gates must be read through safetensors' numpy API - the "
-        "torch framework would drag the ML stack into packing")
+    assert '"BF16"' in src and "frombuffer" in src, (
+        "the gates must be read by parsing the header and converting the "
+        "bytes - safetensors' numpy reader cannot decode bf16 on numpy "
+        "below 2.1, which is exactly where the Spark's pack died")
+
+
+def test_bf16_gates_survive_the_pack_without_ml_dtypes(tmp_path):
+    """A REAL bf16 safetensors file, hand-crafted so no ml_dtypes is ever
+    asked for: the Spark's pack died twice with 'data type bfloat16 not
+    understood' because safetensors' numpy reader hands bf16 to numpy's
+    dtype machinery, and numpy below 2.1 has no bfloat16. The packer now
+    parses the header by hand and converts bf16 bits -> fp32 bits exactly -
+    this test runs wherever numpy runs, and pins the values bit-for-bit."""
+    import importlib
+    import struct
+
+    import numpy as np
+
+    pack_mod = importlib.import_module("ms_moe_maker.deltas.pack")
+
+    def bf16_bytes(values):
+        out = b""
+        for v in values:
+            u32 = struct.unpack("<I", np.float32(v).tobytes())[0]
+            out += struct.pack("<H", u32 >> 16)
+        return out
+
+    values = [1.5, 2.0, 4.0, -3.0]
+    data = bf16_bytes(values)
+    header = {
+        "model.layers.0.mlp.gate.weight": {
+            "dtype": "BF16", "shape": [2, 2],
+            "data_offsets": [0, len(data)]},
+        "__metadata__": {},
+    }
+    hbytes = json.dumps(header).encode("utf-8")
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(len(hbytes).to_bytes(8, "little") + hbytes + data)
+
+    gates = pack_mod._read_gates_raw(
+        str(path), ["model.layers.0.mlp.gate.weight"])
+    arr = gates["model.layers.0.mlp.gate.weight"]
+    assert arr.dtype == np.float32
+    assert arr.shape == (2, 2)
+    assert arr.tolist() == [[1.5, 2.0], [4.0, -3.0]], (
+        "bf16 -> fp32 must be an exact bitshift, not a rounding")
 
 
 def test_pack_survives_repacking(tmp_path, monkeypatch, capsys):

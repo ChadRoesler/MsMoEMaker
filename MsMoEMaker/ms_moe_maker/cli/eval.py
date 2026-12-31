@@ -69,13 +69,21 @@ def _cmd_eval(args):
         traceback.print_exc()
         events.error(stage="eval", message=str(exc))
         events.done(ok=False)
-        return 2
+        # A CRASH IS NOT A FINDING. Exit 2 is DEAD EXPERTS - a finding that
+        # comes WITH a report on disk. A crash wrote no report, and returning
+        # 2 here made the gauntlet script print "DEAD EXPERTS - read
+        # eval_report.json" and carry on to the archive for a run that
+        # measured nothing. The gauntlet's contract: 2/3 require a report;
+        # everything else is a crash.
+        return 1
 
     if not report.ok:
         say(f"\nEval could not run: {report.message}")
         events.error(stage="eval", message=report.message)
         events.done(ok=False)
-        return 2
+        # Same rule: "could not run" means nothing was measured and no report
+        # exists - a crash by the script's contract, not a finding.
+        return 1
 
     # PERSIST BEFORE PRINTING, and the order is the point. `_print_eval_report`
     # is two hundred lines of formatting over a dozen optional sub-tables, and

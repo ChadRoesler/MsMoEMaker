@@ -207,6 +207,7 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     from ..config import pipeline as cfg_module
     from ..data import synth as data_mod
     from ..train import finetune as finetune_mod
+    from ..train import curves as curves_mod
     from ..moe import stitch as stitch_mod
     from ..train import router as router_mod
     from ..moe import export as export_mod
@@ -724,6 +725,18 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+        # THE CONVERGENCE PICTURE, WHILE IT'S HOT. The recorder wrote the
+        # curve beside the specialist; print the chart now so the build log
+        # itself answers "did this expert converge" - the `curves` verb
+        # redraws everything later, on demand. Fresh training only: a resume
+        # keeps the log short and the verb is one command away. Plain bytes,
+        # never colored - build output goes into logs, and a log stays a log.
+        if not was_present:
+            curve_path = os.path.join(out_dir, curves_mod.CURVE_NAME)
+            entries = curves_mod.read_curves(curve_path)
+            if entries:
+                print(curves_mod.render_curve(entries, safe_name))
+
     # ── Gate: do the experts differ, and can a router learn from them? ────
     #
     # BEFORE THE STITCH, ON PURPOSE. Everything downstream of here - stitch,
@@ -866,6 +879,14 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
     print(f"{'=' * 60}")
 
     router_was_present = router_mod.router_is_done(config, expert_corpus_paths)
+    if not router_was_present:
+        # NAME THE DRIFT. A silently-refused skip is the mystery generator:
+        # "it retrained the router again" with no reason is how a real
+        # divergence hides behind a shrug. The stitch prints its drift
+        # reasons; the router prints its own the same way.
+        reason = router_mod.router_stamp_diff(config, expert_corpus_paths)
+        if reason:
+            print(f"   router retraining: {reason}")
     # CORPORA, not specialist dirs. Passing specialist_dirs here is what made
     # a ten-minute run die on `open()` at stage 5.
     router_dir = router_mod.train_router(
@@ -881,6 +902,13 @@ def run_pipeline(recipe, force: bool = False, dryrun: bool = False,
              f"router-trained → {router_dir}", artifact=router_dir)
     result.stages_completed.append(stages.ROUTER)
     result.artifacts[stages.ROUTER] = router_dir
+    # The router's own convergence picture, same rule as the specialists':
+    # fresh training prints its chart into the log, plain bytes only.
+    if not router_was_present:
+        router_curve = os.path.join(router_dir, curves_mod.CURVE_NAME)
+        entries = curves_mod.read_curves(router_curve)
+        if entries:
+            print(curves_mod.render_curve(entries, "router"))
 
     # A FRESHLY TRAINED ROUTER INVALIDATES THE GGUF, and this is the last link
     # in the same chain. A restitch discards the old router (above); a new

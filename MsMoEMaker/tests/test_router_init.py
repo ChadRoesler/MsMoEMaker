@@ -152,3 +152,74 @@ class TestTheSkeletonGuard:
             "the skeleton check is a STRUCTURAL check and must sit above the "
             "torch import - below it, a torch-free test env can never reach "
             "the named-path refusal (the CI failure this pin exists for)")
+
+
+class TestTheRouterStamp:
+    """router_knobs.json is what makes a skip verifiable - and when it
+    refuses the skip, the reason must be NAMED, not shrugged. 'It retrained
+    the router again' with no reason is how a real divergence hides."""
+
+    @staticmethod
+    def _cfg(tmp_path, **kw):
+        import types
+        base = dict(output_root=str(tmp_path), force=False, seed=42,
+                    experts_per_tok=2, router_epochs=1.0, router_batch=8,
+                    router_accum=1, lr_router=1e-4, router_aux_loss_coef=0.02,
+                    agent_mix_fraction=0.0, gate_calib_fraction=0.1,
+                    router_mix_total=4000, max_seq_length=1024,
+                    code_prompt_unnamed_fraction=0.0,
+                    tools_expert_name="tools",
+                    expert_names=["a", "b"], reasoning_experts=[])
+        base.update(kw)
+        return types.SimpleNamespace(**base)
+
+    @staticmethod
+    def _trained(tmp_path, stamp):
+        import json as _json
+        d = tmp_path / "moe_trained"
+        d.mkdir()
+        (d / "config.json").write_text("{}", encoding="utf-8")
+        (d / "model.safetensors").write_bytes(b"w")
+        (d / "router_knobs.json").write_text(_json.dumps(stamp),
+                                             encoding="utf-8")
+        return d
+
+    def test_a_matching_stamp_skips_and_names_nothing(self, tmp_path):
+        from ms_moe_maker.train import router as rmod
+        cfg = self._cfg(tmp_path)
+        self._trained(tmp_path, rmod._knob_snapshot(cfg))
+        assert rmod.router_is_done(cfg) is True
+        assert rmod.router_stamp_diff(cfg) == ""
+
+    def test_a_knob_drift_names_the_key(self, tmp_path):
+        from ms_moe_maker.train import router as rmod
+        cfg = self._cfg(tmp_path)
+        self._trained(tmp_path, rmod._knob_snapshot(self._cfg(tmp_path,
+                                                              seed=7)))
+        assert rmod.router_is_done(cfg) is False
+        diff = rmod.router_stamp_diff(cfg)
+        assert "seed: 7 -> 42" in diff, diff
+
+    def test_a_stamp_that_predates_the_stamp_is_named(self, tmp_path):
+        from ms_moe_maker.train import router as rmod
+        cfg = self._cfg(tmp_path)
+        d = tmp_path / "moe_trained"
+        d.mkdir()
+        (d / "config.json").write_text("{}", encoding="utf-8")
+        (d / "model.safetensors").write_bytes(b"w")
+        assert rmod.router_is_done(cfg) is False
+        assert "missing or unreadable" in rmod.router_stamp_diff(cfg)
+
+    def test_no_router_at_all_is_not_a_surprise(self, tmp_path):
+        from ms_moe_maker.train import router as rmod
+        cfg = self._cfg(tmp_path)
+        assert rmod.router_stamp_diff(cfg) == ""
+
+    def test_the_builder_prints_the_drift(self):
+        import inspect
+        from ms_moe_maker.run import builder
+        src = inspect.getsource(builder.run_pipeline)
+        assert "router retraining:" in src, (
+            "the builder must print the named reason - a silently refused "
+            "skip is the mystery the stamp exists to prevent")
+        assert "router_stamp_diff" in src

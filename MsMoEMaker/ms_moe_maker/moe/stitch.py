@@ -71,9 +71,21 @@ def stitch_is_done(config) -> bool:
     fails CLOSED - see provenance_is_current.
     """
     if config.force:
+        # LOUD, NOT SILENT: a forced restitch is correct behaviour, but it
+        # must explain itself - two force runs in a row once read as a
+        # mystery retrain loop because this returned False without a word.
+        print("[restitch] --force: restitching the skeleton (force redoes "
+              "every stage).")
         return False
     cfg_path = os.path.join(stitch_dir(config), "config.json")
     if not os.path.exists(cfg_path):
+        # THE OTHER SILENT EXIT, AND THE COSTLIER ONE. A stitch killed
+        # mid-write leaves no config.json (it is written LAST), and the next
+        # build restitched with no explanation - the signature of the
+        # mystery retrain loop. Name the path, so the reader sees WHAT is
+        # missing and can ask who removed it.
+        print(f"[restitch] no skeleton at {cfg_path} - the stitch has not "
+              f"run, or its save was interrupted. Restitching.")
         return False
 
     want = list(getattr(config, "expert_names", []) or [])

@@ -226,6 +226,29 @@ The export needs the converter AND llama-cli — a half-built llama.cpp ships
 the GGUF unproven. `--dir` is remembered; the resolve ladder is recipe
 `runtime.llama_cpp` → recorded build → `MSMOE_LLAMA_CPP` → search.
 
+### `curves`
+
+The training trajectories as an ASCII line chart: loss and lr **overlaid on
+one grid with dual y-axes** (left = loss, right = lr — they live on
+different scales, and pretending one axis could hold both is how charts
+lie). Loss draws with the heavy box set, lr with the light set, `┼` marks
+where they cross. One chart per specialist plus the router gate, rendered
+from the `training_curve.jsonl` files the trainers write (one JSON line per
+logging step, flushed as it goes — a killed run keeps every step it paid
+for).
+
+```bash
+ms-moe-maker curves recipe.yaml   # loss + lr line chart, dual axes, per stage
+```
+
+On a real terminal the chart is **colored**: loss red, lr cyan, crossings
+yellow, axis labels matching their series. Piped output (logs, `tee`) stays
+plain bytes, `NO_COLOR` is honored, and `--json` never colors.
+
+Exit 0 when at least one curve exists, exit 2 with the remedy when none do —
+the recorder ships in this version, so the curves appear after the next
+training run. No dependencies, deterministic output.
+
 ## Global flags
 
 | Flag | Meaning |

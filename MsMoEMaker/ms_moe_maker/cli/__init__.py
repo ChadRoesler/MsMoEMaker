@@ -9,6 +9,7 @@ from .build import _cmd_build
 from .bundle import _cmd_bundle
 from .coil import _cmd_coil
 from .corpus import _cmd_corpus
+from .curves import _cmd_curves
 from .deltas import _cmd_deltas
 from .eval import _cmd_eval, _print_eval_report
 from .export import _cmd_export
@@ -23,6 +24,7 @@ __all__ = [
     "_cmd_bundle",
     "_cmd_coil",
     "_cmd_corpus",
+    "_cmd_curves",
     "_cmd_deltas",
     "_cmd_eval",
     "_cmd_export",

@@ -1197,7 +1197,16 @@ def probe_router_discrimination(moe_dir: str,
         # router stage's router_calibration.json) is quoted beside it so the
         # train-time and eval-time numbers can be compared.
         "calibration": _calibration_summary(
-            (conf_by_src[s] / max(conf_by_n[s], 1), avg[s].get(s, 0.0))
+            # avg is source -> LIST of per-expert shares (see the pooling
+            # above: `avg: Dict[str, List[float]]`, indexed by expert
+            # POSITION). The hit rate this pairing wants is the share of the
+            # source's OWN expert, which is the entry for `s` in the list
+            # zipped against the expert order. It used to read
+            # avg[s].get(s, 0.0) - the shape of an older matrix keyed by
+            # expert NAME - which died with "list object has no attribute
+            # get" on the first full eval.
+            (conf_by_src[s] / max(conf_by_n[s], 1),
+             dict(zip(expert_names, avg[s])).get(s, 0.0))
             for s in src_names if conf_by_n.get(s)),
         "uncertain_token_rate": (
             sum(uncertain_by_src.values())

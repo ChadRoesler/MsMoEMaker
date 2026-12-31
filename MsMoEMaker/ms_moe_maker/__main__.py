@@ -320,9 +320,9 @@ DESCRIBE = {
 # the entry point keeps argparse and this dispatch table. _print_eval_report
 # and _defaults_template_body are re-exported because tests (and any external
 # caller) historically imported them from __main__.
-from .cli import (_cmd_build, _cmd_bundle, _cmd_coil, _cmd_corpus, _cmd_deltas,
-                  _cmd_eval, _cmd_export, _cmd_init, _cmd_llama_cpp,
-                  _cmd_loop_venv, _cmd_smoke, _cmd_validate,
+from .cli import (_cmd_build, _cmd_bundle, _cmd_coil, _cmd_corpus, _cmd_curves,
+                  _cmd_deltas, _cmd_eval, _cmd_export, _cmd_init,
+                  _cmd_llama_cpp, _cmd_loop_venv, _cmd_smoke, _cmd_validate,
                   _print_eval_report, _defaults_template_body)
 
 
@@ -334,6 +334,7 @@ COMMAND_HANDLERS = {
     "init": _cmd_init,
     "build": _cmd_build,
     "corpus": _cmd_corpus,
+    "curves": _cmd_curves,
     "smoke": _cmd_smoke,
     "eval": _cmd_eval,
     "validate": _cmd_validate,

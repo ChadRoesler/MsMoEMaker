@@ -115,6 +115,11 @@ def test_the_harness_reports_calibration_and_uncertainty():
                    "uncertain_token_rate", "fitted_temperature"):
         assert needle in src, f"the harness is missing {needle}"
     assert "UNCERTAIN_CONFIDENCE" in src
+    assert "dict(zip(expert_names, avg[s])).get(s, 0.0)" in src, (
+        "avg is a source -> LIST-of-shares matrix; the calibration pairing "
+        "must read the own-expert share by POSITION. Reading it as a dict "
+        "(avg[s].get(s, ...)) died with 'list object has no attribute get' "
+        "on the first full eval.")
 
 
 def test_the_knob_resolves_and_validates():

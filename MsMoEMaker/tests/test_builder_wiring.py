@@ -159,6 +159,10 @@ def wired(tmp_path, monkeypatch, request):
 
     router = types.ModuleType("router")
     router.router_is_done = lambda config, paths=None: False
+    # The builder asks WHY a skip was refused (router_stamp_diff) so a real
+    # run can name its drift; here every run is a fresh run, so there is no
+    # drift to name. Same rule as every other stub: mirror the signature.
+    router.router_stamp_diff = lambda config, paths=None: ""
     # builder asks for this to delete a router trained on a PREVIOUS skeleton
     # after a fresh stitch. Point it somewhere that does not exist, so the
     # rmtree branch is inert here - this fixture is testing plumbing, and a
