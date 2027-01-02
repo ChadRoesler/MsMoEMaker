@@ -155,10 +155,13 @@ No Hugging Face token. Put `HF_TOKEN=...` in a `.env` next to the recipe
 
 The run directory was built by a different resolved config. Continue the exact
 lineage with the original `--defaults`, or fork it with `--force`. The
-message names the moved field. The classic trap: flipping
-`eval.max_new_tokens` for an unbounded re-eval changes `build_id`, so the
-next build (or a coil's first build) refuses. Flip it back first — `eval`
-itself is a verb and never refuses on `build_id`.
+message names the moved field. One exception, printed loud: router-owned
+knobs (`router.epochs`, the mix size, the calibration fraction, ...) pass
+the guard because the router stage re-verifies them itself — its knob stamp
+retrains the router and a fresh router discards the stale GGUF. That is the
+coil's whole premise; everything else still refuses. The fingerprinted eval
+knob is `eval.held_out_fraction` (it shapes the corpus split) —
+`eval.max_new_tokens` is not part of `build_id` and flips freely.
 
 ## `[restitch] ...` (the stitch's loud exits)
 

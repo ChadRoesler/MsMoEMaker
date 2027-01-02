@@ -418,6 +418,34 @@ class Runner:
 
     # -- resume safety -------------------------------------------------------
 
+    # THE RUN-LEVEL GUARD DEFERS TO THE STAGE GUARDS FOR KNOBS THE STAGES OWN.
+    # The router stage stamps its knobs beside the trained gate
+    # (router_knobs.json) and retrains on drift - the stage guard is the
+    # finer instrument, and the coil's whole premise ("a nudge retrains the
+    # router alone - the knob stamp pays") died on the run-level refusal
+    # firing first. Every field here is re-verified by the router's own
+    # stamp and shapes NOTHING else: seed, max_seq_length, experts_per_tok
+    # and tools_expert_name sit in the router's stamp too but STAY guarded
+    # here, because they also shape the specialists, the synth stage or the
+    # stitch's gate axis - and a guard that defers wrongly is a guard that
+    # silently blesses mixed settings.
+    STAGE_VERIFIED_KNOBS = frozenset({
+        "router_epochs", "router_batch", "router_accum", "lr_router",
+        "router_aux_loss_coef", "agent_mix_fraction", "gate_calib_fraction",
+        "router_mix_total", "code_prompt_unnamed_fraction",
+    })
+
+    def split_drift(self, changed):
+        """(fatal, stage_verified): the run-level refusal fires only on
+        drift the stages do NOT re-verify themselves. Fields whose field is
+        None (the fail-closed prose-only cases) count as fatal - an
+        unverifiable change is exactly what the guard exists for."""
+        fatal = [c for c in changed
+                 if getattr(c, "field", None) not in self.STAGE_VERIFIED_KNOBS]
+        handled = [c for c in changed
+                   if getattr(c, "field", None) in self.STAGE_VERIFIED_KNOBS]
+        return fatal, handled
+
     def drift(self):
         """(changed_fields, finished_stage_ids) if this run dir was built by a
         DIFFERENT build, else ([], []).

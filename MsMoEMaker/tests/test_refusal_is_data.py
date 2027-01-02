@@ -202,3 +202,64 @@ class TestChangeIsOneObjectNotTwo:
         """json.dumps(default=str) is what events.emit uses."""
         assert json.loads(json.dumps({"c": Change("a", 1, 2)},
                                      default=str))["c"] == "a: 1 -> 2"
+
+
+class TestTheRouterOwnsItsKnobs:
+    """The coil's contract, as the guard's carve-out.
+
+    The run-level refusal exists so finished stages are not silently
+    inherited under new settings. The router stage is the one exception
+    with a proof: it stamps its knobs beside the trained gate and retrains
+    on drift, and a fresh router discards the stale GGUF. So router-owned
+    knobs must pass the guard with a loud note, while everything else -
+    including the router stamp's own seed/max_seq_length, which shape the
+    specialists too - still refuses.
+    """
+
+    def _runner(self):
+        from ms_moe_maker.run.runner import Runner
+        return Runner.__new__(Runner)
+
+    def test_router_knobs_are_not_fatal(self):
+        r = self._runner()
+        fatal, handled = r.split_drift(
+            [Change("router_epochs", 2.0, 3.0)])
+        assert fatal == []
+        assert [str(c) for c in handled] == ["router_epochs: 2.0 -> 3.0"]
+
+    def test_mixed_drift_still_refuses_on_the_rest(self):
+        """One stage-verified knob beside one that changes the specialists:
+        the refusal must still fire, naming the field the stages do NOT own."""
+        r = self._runner()
+        fatal, handled = r.split_drift([
+            Change("router_epochs", 2.0, 3.0),
+            Change("target_steps", 400, 1200)])
+        assert [c.field for c in fatal] == ["target_steps"]
+        assert [c.field for c in handled] == ["router_epochs"]
+
+    def test_prose_only_changes_are_always_fatal(self):
+        """An unverifiable change (unreadable manifest, unknown build) has no
+        field - and no stage guard can claim it. Fail closed."""
+        r = self._runner()
+        fatal, handled = r.split_drift(
+            [Change(None, text="the previous manifest is unreadable")])
+        assert fatal and handled == []
+
+    def test_the_knobs_the_router_does_not_own_stay_guarded(self):
+        """seed and max_seq_length sit in the router's own stamp, but they
+        shape the specialists too - the carve-out must NOT cover them, or a
+        seq-len edit would silently inherit specialists trained at the old
+        length."""
+        r = self._runner()
+        for field in ("seed", "max_seq_length", "experts_per_tok",
+                      "tools_expert_name"):
+            fatal, handled = r.split_drift([Change(field, 1, 2)])
+            assert fatal and handled == [], field
+
+    def test_the_set_pins_the_coil_rungs(self):
+        """The coil's quality ladder nudges exactly these fields. If a new
+        rung appears without a stage guard, this is where it must be added -
+        with the justification - or the coil dies on the run-level refusal
+        the way it did on router_epochs."""
+        from ms_moe_maker.run.runner import Runner
+        assert {"router_epochs", "router_mix_total"} <= Runner.STAGE_VERIFIED_KNOBS

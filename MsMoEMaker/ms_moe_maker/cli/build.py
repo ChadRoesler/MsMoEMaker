@@ -390,7 +390,18 @@ def _cmd_build(args):
     # only when something is ALREADY DONE and would therefore be inherited
     # under the old settings; a fresh directory just gets restamped.
     changed, finished = runner.drift()
-    if changed and finished and not translation.force:
+    fatal, stage_verified = runner.split_drift(changed)
+    if stage_verified and finished:
+        # THE COIL'S CONTRACT, SAID OUT LOUD BEFORE THE GUARD DECIDES.
+        # These knobs belong to the router stage, which re-verifies itself:
+        # the knob stamp retrains the router on drift, and a fresh router
+        # discards the stale GGUF - so nothing old is silently inherited.
+        say("\n  [resume] knobs owned by the router stage moved - the stage "
+            "re-verifies itself (the knob stamp retrains the router; a "
+            "fresh router discards the old GGUF):")
+        for c in stage_verified:
+            say(f"    · {c}")
+    if fatal and finished and not translation.force:
         headline = ("REFUSING TO RESUME: this run directory was built by a "
                     "different build.")
         kept = (f"{len(finished)} stage(s) already finished and would be kept "
@@ -398,8 +409,14 @@ def _cmd_build(args):
         say(f"\n  {headline}")
         say(f"  {kept}")
         say("\n  What changed:")
-        for c in changed:
+        for c in fatal:
             say(f"    · {c}")
+        if stage_verified:
+            # A plain line, NOT a bullet: the bullets are the person/machine
+            # contract (each one reaches the event stream verbatim), and this
+            # is context about knobs the stages will re-verify anyway.
+            say("    (router-owned knobs also moved - the stage re-verifies "
+                "those itself once the refusal above is resolved)")
         say("\n  Pick one:")
         # Width from the rows, not a number typed here. `--defaults <the old
         # file>` is 25 characters and the hardcoded 24 ran the two columns
@@ -431,8 +448,8 @@ def _cmd_build(args):
             # else. A bare "msmoe_dryrun_7B" does not answer that.
             run_dir=str(Path(config.output_root).resolve()),
             finished=list(finished),
-            changed=[str(c) for c in changed],
-            fields=[c.as_dict() for c in changed if hasattr(c, "as_dict")],
+            changed=[str(c) for c in fatal],
+            fields=[c.as_dict() for c in fatal if hasattr(c, "as_dict")],
             options=list(RESUME_OPTIONS))
         events.done(ok=False, errors=1, warnings=0)
         return 1

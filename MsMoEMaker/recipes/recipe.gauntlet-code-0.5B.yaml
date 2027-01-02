@@ -201,14 +201,13 @@ eval:
   num_samples: 16
   held_out_fraction: 0.15
   dead_threshold: 1.2
-  # THE FINGERPRINT RULE, SAID OUT LOUD. This value is part of build_id: the
-  # resume guard refuses to reuse a finished run dir under a different value,
-  # so changing it here makes the next BUILD refuse (coil included) until
-  # the line comes back. For an unbounded quality re-run, flip this line to
-  # 0 TEMPORARILY, run `ms-moe-maker eval` (a verb - it never refuses on
-  # build_id), then flip it back. 0 = unbounded: the first gauntlet eval at
-  # 3072 cut off ~70% of the MoE's generations (avg_length 1108 = the cap,
-  # not the answer), so unbounded is the honest-and-expensive setting. The
-  # coil's routing evals generate nothing, so this value does not matter to
-  # them - keep it matching the run dir and let the coil resume clean.
+  # max_new_tokens flips FREELY - it is not part of build_id (only
+  # eval.held_out_fraction is, because it shapes the corpus split). 0 =
+  # unbounded: the first gauntlet eval at 3072 cut off ~70% of the MoE's
+  # generations (avg_length 1108 = the cap, not the answer), so unbounded is
+  # the honest-and-expensive setting for a quality number you mean to trust.
+  # 3072 stays as the shakedown default because it keeps a full eval under
+  # an hour; flip to 0 for the real measurement and flip back freely. The
+  # coil's routing evals generate nothing, so this value is irrelevant to
+  # them.
   max_new_tokens: 3072
