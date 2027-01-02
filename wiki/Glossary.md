@@ -1,6 +1,6 @@
 # Glossary
 
-Validated against commit/tag: v2.8.0
+Validated against commit/tag: v2.9.0
 
 ## Core config terms
 

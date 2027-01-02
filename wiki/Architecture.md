@@ -1,6 +1,6 @@
 # Architecture
 
-Validated against commit/tag: v2.8.0
+Validated against commit/tag: v2.9.0
 
 The pipeline that turns a recipe into a stitched Mixture-of-Experts GGUF.
 

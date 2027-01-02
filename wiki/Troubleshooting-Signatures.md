@@ -1,6 +1,6 @@
 # Troubleshooting Signatures
 
-Validated against commit/tag: v2.8.0
+Validated against commit/tag: v2.9.0
 
 Canonical error signatures and their remediation. The
 [Troubleshooting FAQ](Troubleshooting-FAQ) is the operator decision index; this

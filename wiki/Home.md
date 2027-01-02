@@ -1,6 +1,6 @@
 # MsMoEMaker Wiki
 
-Validated against commit/tag: v2.8.0
+Validated against commit/tag: v2.9.0
 
 This wiki is the operational handbook layer for MsMoEMaker.
 Use it for deep how-to guidance, tuning playbooks, and runbook practices.
